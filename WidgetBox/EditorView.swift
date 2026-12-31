@@ -145,11 +145,11 @@ struct EditorView: View {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         LauncherGridView(config: config, mode: previewMode,
                                          showEmptyPlaceholders: true,
-                                         date: context.date,
-                                         previewOrbitAngle: previewAngle,
                                          onTapSlot: { index in
                                              replaceIndex = index
                                          },
+                                         date: context.date,
+                                         previewOrbitAngle: previewAngle,
                                          onTapCenter: {
                                              showCenterOptions = true
                                          })
