@@ -118,9 +118,9 @@ struct LauncherGridView: View {
         if config.shape == .none {
             if let image {
                 Image(uiImage: image)
-                    .widgetAccentedRenderingMode(.fullColor)
                     .resizable()
-                    .scaledToFit()
+                    .widgetAccentedRenderingMode(.fullColor)
+                    .aspectRatio(contentMode: .fit)
                     .frame(width: size, height: size)
             } else {
                 placeholderTile(name: slot.name, size: size)
@@ -131,9 +131,9 @@ struct LauncherGridView: View {
                     .fill(Color(hex: config.shapeColorHex))
                 if let image {
                     Image(uiImage: image)
-                        .widgetAccentedRenderingMode(.fullColor)
                         .resizable()
-                        .scaledToFill()
+                        .widgetAccentedRenderingMode(.fullColor)
+                        .aspectRatio(contentMode: .fill)
                         .frame(width: size, height: size)
                         .clipShape(IconShape(kind: config.shape))
                 } else {
