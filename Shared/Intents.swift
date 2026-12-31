@@ -47,16 +47,19 @@ struct WidgetSetQuery: EntityQuery {
     func entities(for identifiers: [WidgetSetEntity.ID]) async throws -> [WidgetSetEntity] {
         let sets = SharedStore.loadSets()
         return identifiers.compactMap { id in
-            sets.first(where: { $0.id == id }).map { WidgetSetEntity(id: $0.id, name: $0.name) }
+            sets.first(where: { $0.id == id }).map { WidgetSetEntity(id: $0.id, name: "\($0.name) · \($0.style.rawValue)") }
         }
     }
 
     func suggestedEntities() async throws -> [WidgetSetEntity] {
-        SharedStore.loadSets().map { WidgetSetEntity(id: $0.id, name: $0.name) }
+        SharedStore.loadSets()
+            .sorted(by: { $0.updatedAt > $1.updatedAt })
+            .map { WidgetSetEntity(id: $0.id, name: "\($0.name) · \($0.style.rawValue)") }
     }
 
     func defaultResult() async -> WidgetSetEntity? {
-        SharedStore.loadSets().first.map { WidgetSetEntity(id: $0.id, name: $0.name) }
+        SharedStore.mostRecentSet()
+            .map { WidgetSetEntity(id: $0.id, name: "\($0.name) · \($0.style.rawValue)") }
     }
 }
 

@@ -25,6 +25,7 @@ struct LauncherGridView: View {
             GeometryReader { geo in
                 ZStack {
                     WidgetBackgroundView(config: config, mode: mode)
+                        .allowsHitTesting(false)
                     grid(size: geo.size)
                 }
             }

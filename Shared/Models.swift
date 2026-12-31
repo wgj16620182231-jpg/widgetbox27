@@ -30,21 +30,19 @@ enum WidgetStyleKind: String, Codable, CaseIterable, Identifiable {
     case grid = "4×4 图标"
     case orbit = "轨道照片环"
     case clock = "钟表盘"
-    case group4 = "四分组"
-    case group3 = "三分组"
     case dotRing = "彩点环"
     var id: String { rawValue }
 
     /// How many app slots this style uses (storage always keeps 16).
     var slotCount: Int {
         switch self {
-        case .grid, .orbit, .group4: return 16
-        case .clock, .group3: return 12
+        case .grid, .orbit: return 16
+        case .clock: return 12
         case .dotRing: return 5
         }
     }
 
-    var isWide: Bool { self == .group4 || self == .group3 }
+    var isWide: Bool { false }
     var hasCenterImage: Bool { self == .orbit || self == .clock || self == .dotRing }
 
     var systemImage: String {
@@ -52,8 +50,6 @@ enum WidgetStyleKind: String, Codable, CaseIterable, Identifiable {
         case .grid: return "square.grid.4x3.fill"
         case .orbit: return "circle.dotted.circle"
         case .clock: return "clock"
-        case .group4: return "square.grid.2x2"
-        case .group3: return "rectangle.split.3x1"
         case .dotRing: return "circle.hexagongrid"
         }
     }
@@ -171,9 +167,6 @@ struct WidgetSetConfig: Codable, Identifiable, Hashable {
         case .orbit, .clock, .dotRing:
             config.shape = .circle
             config.showNames = false
-        case .group4, .group3:
-            config.shape = .none
-            config.showNames = false
         case .grid:
             break
         }
@@ -227,7 +220,8 @@ extension WidgetSetConfig {
         backgroundImageData = try c.decodeIfPresent(Data.self, forKey: .backgroundImageData)
         cornerRadius = try c.decodeIfPresent(Double.self, forKey: .cornerRadius) ?? 28
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
-        style = try c.decodeIfPresent(WidgetStyleKind.self, forKey: .style) ?? .grid
+        style = (try c.decodeIfPresent(String.self, forKey: .style))
+            .flatMap(WidgetStyleKind.init(rawValue:)) ?? .grid
         centerImageData = try c.decodeIfPresent(Data.self, forKey: .centerImageData)
         rotationSpeed = try c.decodeIfPresent(Double.self, forKey: .rotationSpeed) ?? 0.25
         groupNames = try c.decodeIfPresent([String].self, forKey: .groupNames)

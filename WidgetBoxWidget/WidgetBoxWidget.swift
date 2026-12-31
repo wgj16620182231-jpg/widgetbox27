@@ -59,6 +59,10 @@ struct LauncherProvider: AppIntentTimelineProvider {
             record.clockEffectAvailable = ClockHand.effectAvailable()
         }
         let config = SharedStore.set(withID: configuration.set?.id) ?? .sample()
+        SharedStore.updateDiag { record in
+            record.lastSetName = config.name
+            record.lastSetStyle = config.style.rawValue
+        }
         return LauncherEntry(date: Date(), config: config, mode: mode,
                              orbitStep: SharedStore.orbitStep(forSet: config.id))
     }
@@ -102,7 +106,7 @@ struct TransparentLauncherWidget: Widget {
             LauncherWidgetView(entry: entry)
         }
         .configurationDisplayName("\u{2800}")
-        .description("六豆组件盒 · 真透明图标组件（4×4/轨道环/钟表/分组/彩点环）。添加后下方不显示名称，长按选择保存的组件决定样式。")
+        .description("六豆组件盒 · 真透明图标组件（4×4/轨道环/钟表/彩点环）。添加后下方不显示名称，长按选择保存的组件决定样式。")
         .supportedFamilies([.systemMedium, .systemLarge, .systemExtraLargePortrait])
         .contentMarginsDisabled()
         .containerBackgroundRemovable(true)

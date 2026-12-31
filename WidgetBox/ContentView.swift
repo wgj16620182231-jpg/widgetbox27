@@ -122,7 +122,7 @@ struct LibraryView: View {
     private var addToHomeScreenHelp: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("怎么放到桌面").font(.headline)
-            Text("1. 长按桌面空白处 → 编辑 → 添加小组件。我们的 App 名字是空白的（为了桌面无名），在列表里认彩色格子图标，名字处是空的那个就是。\n2. 三个入口靠说明区分：真透明、玻璃模糊、彩色背景。4×4/轨道环/钟表/彩点环选大号，分组选大号或中号（宽）。\n3. 添加后小组件下方不会显示名称，只有图标和 App 名字；桌面上 App 图标下面也是空白。\n4. 长按小组件 → 编辑小组件 → 选择要显示的那一套，样式随套装决定。保存多套全部免费。")
+            Text("1. 长按桌面空白处 → 编辑 → 添加小组件。我们的 App 名字是空白的（为了桌面无名），在列表里认彩色格子图标，名字处是空的那个就是。\n2. 三个入口靠说明区分：真透明、玻璃模糊、彩色背景。4×4/轨道环/钟表/彩点环选大号；没长按选套装时默认显示最近编辑的那一套。\n3. 添加后小组件下方不会显示名称，只有图标和 App 名字；桌面上 App 图标下面也是空白。\n4. 长按小组件 → 编辑小组件 → 选择要显示的那一套，样式随套装决定。保存多套全部免费。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -376,6 +376,8 @@ struct DiagnosticsView: View {
                         row("descriptor 改写错误", descriptorError)
                     }
                     row("最近小组件 kind", diag.lastKindSeen ?? "无")
+                    row("桌面正在显示的套装",
+                        diag.lastSetName.map { "\($0) · \(diag.lastSetStyle ?? "")" } ?? "小组件还没运行过")
                     row("时钟/转动效果（私有接口）",
                         diag.clockEffectAvailable.map {
                             $0 ? "已构造成功，指针与轨道环连续转动"

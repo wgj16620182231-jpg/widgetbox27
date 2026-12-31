@@ -90,6 +90,7 @@ struct StyleRootView: View {
         GeometryReader { geo in
             ZStack {
                 WidgetBackgroundView(config: config, mode: mode)
+                    .allowsHitTesting(false)
                 content(size: geo.size)
             }
             .frame(width: geo.size.width, height: geo.size.height)
@@ -103,10 +104,6 @@ struct StyleRootView: View {
             orbit(size: size)
         case .clock:
             clock(size: size)
-        case .group4:
-            groupFour(size: size)
-        case .group3:
-            groupThree(size: size)
         case .dotRing:
             dotRing(size: size)
         case .grid:
@@ -145,6 +142,13 @@ struct StyleRootView: View {
 
     @ViewBuilder
     private func slotContent(slot: SlotItem?, size: CGFloat, cornerRadius: Double?) -> some View {
+        slotContentInner(slot: slot, size: size, cornerRadius: cornerRadius)
+            .frame(width: size, height: size)
+            .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func slotContentInner(slot: SlotItem?, size: CGFloat, cornerRadius: Double?) -> some View {
         if let slot {
             SlotIconView(slot: slot, size: size, shape: config.shape,
                          shapeColorHex: config.shapeColorHex,
@@ -188,6 +192,16 @@ struct StyleRootView: View {
                 .aspectRatio(contentMode: .fill)
                 .frame(width: diameter, height: diameter)
                 .clipShape(Circle())
+        } else if interactive && mode == .transparent {
+            // True-transparent with no center photo: draw nothing opaque,
+            // only a faint ring marking the tap-to-rotate center.
+            Circle()
+                .strokeBorder(Color.white.opacity(0.35), lineWidth: 1.5)
+                .frame(width: diameter, height: diameter)
+                .overlay(
+                    Image(systemName: placeholderSymbol)
+                        .font(.system(size: diameter * 0.3, weight: .light))
+                        .foregroundStyle(Color.white.opacity(0.55)))
         } else {
             Circle()
                 .fill(LinearGradient(colors: [Color(hex: "#F6D8E8"), Color(hex: "#B8D8F0"),
@@ -258,13 +272,20 @@ struct StyleRootView: View {
         let radius = side * 0.47
         let handColor = Color(hex: config.nameColorHex)
         return ZStack {
-            // Dial disc
-            Circle()
-                .fill(LinearGradient(colors: [Color.white, Color(hex: "#E4EAF2")],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: radius * 2, height: radius * 2)
-                .shadow(color: .black.opacity(mode == .transparent ? 0.18 : 0.10),
-                        radius: side * 0.03, y: side * 0.012)
+            // Dial disc: never in true-transparent mode (only icons,
+            // hands, ticks and the center photo may show there).
+            if mode != .transparent {
+                Circle()
+                    .fill(mode == .glass
+                          ? AnyShapeStyle(Color.white.opacity(0.38))
+                          : AnyShapeStyle(LinearGradient(
+                                colors: [Color.white, Color(hex: "#E4EAF2")],
+                                startPoint: .topLeading, endPoint: .bottomTrailing)))
+                    .frame(width: radius * 2, height: radius * 2)
+                    .shadow(color: .black.opacity(0.10),
+                            radius: side * 0.03, y: side * 0.012)
+                    .allowsHitTesting(false)
+            }
             if let data = config.centerImageData, let image = UIImage(data: data) {
                 Image(uiImage: image)
                     .resizable()
@@ -273,6 +294,7 @@ struct StyleRootView: View {
                     .frame(width: radius * 1.36, height: radius * 1.36)
                     .clipShape(Circle())
                     .opacity(0.92)
+                    .allowsHitTesting(false)
             }
             // Minute ticks
             ForEach(0..<60, id: \.self) { tick in
@@ -283,6 +305,7 @@ struct StyleRootView: View {
                            height: radius * (isHour ? 0.075 : 0.045))
                     .offset(y: -radius * 0.90)
                     .rotationEffect(.degrees(Double(tick) * 6))
+                    .allowsHitTesting(false)
             }
             // 12 icons on the hour positions
             ForEach(0..<12, id: \.self) { index in
@@ -304,6 +327,7 @@ struct StyleRootView: View {
             Circle()
                 .fill(handColor)
                 .frame(width: radius * 0.055, height: radius * 0.055)
+                .allowsHitTesting(false)
         }
         .frame(width: size.width, height: size.height)
     }
@@ -316,6 +340,7 @@ struct StyleRootView: View {
             .frame(width: width, height: length + tail)
             .offset(y: -(length - tail) / 2)
             .frame(width: side, height: side)
+            .allowsHitTesting(false)
             .clockHandRotating(period: period, fallbackAngle: fallbackAngle,
                                enabled: interactive)
     }
@@ -333,88 +358,6 @@ struct StyleRootView: View {
     private var minuteAngle: Double { timeComponents.minute * 6 }
     private var secondAngle: Double { timeComponents.second * 6 }
 
-    // MARK: - Group styles
-
-    private func groupHeader(_ group: Int, fontSize: CGFloat) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: group < config.groupIcons.count
-                  ? config.groupIcons[group] : "square.grid.2x2")
-                .font(.system(size: fontSize, weight: .semibold))
-            Text(group < config.groupNames.count ? config.groupNames[group] : "")
-                .font(.system(size: fontSize,
-                              weight: config.nameBold ? .bold : .semibold))
-                .lineLimit(1)
-        }
-        .foregroundStyle(Color(hex: config.nameColorHex))
-    }
-
-    /// Four groups in a 2x2 arrangement, header above each row of 4.
-    private func groupFour(size: CGSize) -> some View {
-        let padding = size.width * 0.045
-        let blockGap = size.width * 0.05
-        let blockWidth = (size.width - padding * 2 - blockGap) / 2
-        let iconSpacing = blockWidth * 0.045
-        let iconSize = (blockWidth - iconSpacing * 3) / 4
-        let headerSize = max(12, size.height * 0.055)
-        return VStack(spacing: size.height * 0.05) {
-            ForEach(0..<2, id: \.self) { row in
-                HStack(alignment: .top, spacing: blockGap) {
-                    ForEach(0..<2, id: \.self) { col in
-                        let group = row * 2 + col
-                        VStack(alignment: .leading, spacing: size.height * 0.025) {
-                            groupHeader(group, fontSize: headerSize)
-                            HStack(spacing: iconSpacing) {
-                                ForEach(0..<4, id: \.self) { index in
-                                    slotButton(index: group * 4 + index,
-                                               size: iconSize,
-                                               cornerRadius: config.iconCornerRadius)
-                                }
-                            }
-                        }
-                        .frame(width: blockWidth, alignment: .leading)
-                    }
-                }
-            }
-        }
-        .padding(padding)
-        .frame(width: size.width, height: size.height)
-    }
-
-    /// Three columns of 2x2 icons, group name under each column.
-    private func groupThree(size: CGSize) -> some View {
-        let padding = size.width * 0.04
-        let columnWidth = (size.width - padding * 2) / 3
-        let iconSpacing = columnWidth * 0.06
-        let iconSize = min((columnWidth - iconSpacing - padding) / 2,
-                           size.height * 0.30)
-        let headerSize = max(12, size.height * 0.06)
-        return HStack(spacing: 0) {
-            ForEach(0..<3, id: \.self) { group in
-                VStack(spacing: iconSpacing) {
-                    ForEach(0..<2, id: \.self) { row in
-                        HStack(spacing: iconSpacing) {
-                            ForEach(0..<2, id: \.self) { col in
-                                slotButton(index: group * 4 + row * 2 + col,
-                                           size: iconSize,
-                                           cornerRadius: config.iconCornerRadius)
-                            }
-                        }
-                    }
-                    groupHeader(group, fontSize: headerSize)
-                        .padding(.top, size.height * 0.015)
-                }
-                .frame(width: columnWidth)
-                if group < 2 {
-                    Rectangle()
-                        .fill(Color.secondary.opacity(0.25))
-                        .frame(width: 1, height: size.height * 0.78)
-                }
-            }
-        }
-        .padding(padding)
-        .frame(width: size.width, height: size.height)
-    }
-
     // MARK: - Rainbow dot ring
 
     private func dotRing(size: CGSize) -> some View {
@@ -426,6 +369,7 @@ struct StyleRootView: View {
                     .frame(width: dot.diameter * side, height: dot.diameter * side)
                     .offset(polar(radius: dot.radius * side,
                                   angleDegrees: dot.angle))
+                    .allowsHitTesting(false)
             }
             ForEach(0..<5, id: \.self) { index in
                 slotButton(index: index, size: side * 0.155 * iconFactor)

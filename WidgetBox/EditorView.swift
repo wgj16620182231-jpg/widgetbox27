@@ -13,6 +13,8 @@ struct EditorView: View {
     @State private var backgroundPhoto: PhotosPickerItem?
     @State private var slotPhoto: PhotosPickerItem?
     @State private var showSlotFileImporter = false
+    @State private var showSlotPhotoPicker = false
+    @State private var showSlotIconOptions = false
     @State private var centerPhoto: PhotosPickerItem?
     @State private var showCenterPhotoPicker = false
     @State private var showCenterFileImporter = false
@@ -146,7 +148,11 @@ struct EditorView: View {
                         LauncherGridView(config: config, mode: previewMode,
                                          showEmptyPlaceholders: true,
                                          onTapSlot: { index in
-                                             replaceIndex = index
+                                             if config.slots[index] != nil {
+                                                 editSlotIndex = index
+                                             } else {
+                                                 replaceIndex = index
+                                             }
                                          },
                                          date: context.date,
                                          previewOrbitAngle: previewAngle,
@@ -195,15 +201,13 @@ struct EditorView: View {
     private var previewHint: String {
         switch config.style {
         case .orbit:
-            return "点图标换 App，点中间照片换图；按住环滑动可以甩着转。桌面上环会自己慢慢转，点中间照片转一格（桌面小组件系统不给滑动手势）。"
+            return "点图标可更换图片/换 App，点中间照片换图；按住环滑动可以甩着转。桌面上环会自己慢慢转，点中间照片转一格（桌面小组件系统不给滑动手势）。"
         case .clock:
-            return "指针和系统时间同步，桌面上会自己走。点图标换 App，中间图片在下方更换。"
+            return "指针和系统时间同步，桌面上会自己走。点图标可更换图片/换 App，中间图片在下方更换。"
         case .dotRing:
-            return "点图标换 App，点中间图片换图；按住滑动可以甩着转，桌面上点中间图片转一格。"
-        case .group4, .group3:
-            return "点图标换 App。分组样式建议用中号（宽）小组件添加，大号也能用。"
+            return "点图标可更换图片/换 App，点中间图片换图；按住滑动可以甩着转，桌面上点中间图片转一格。"
         case .grid:
-            return "预览底色是模拟壁纸；真透明模式下小组件本身没有背景，换壁纸、挪位置都照样透明。点任意格子换 App。"
+            return "预览底色是模拟壁纸；真透明模式下小组件本身没有背景，换壁纸、挪位置都照样透明。点图标可更换图片/换 App，点空格添加。"
         }
     }
 
@@ -304,42 +308,6 @@ struct EditorView: View {
                 .font(.subheadline)
             }
 
-            if config.style == .group4 || config.style == .group3 {
-                HStack {
-                    Text("图标圆角度数")
-                    Slider(value: $config.iconCornerRadius, in: 0...24, step: 1)
-                    Text("\(Int(config.iconCornerRadius))").monospacedDigit()
-                }
-                ForEach(0..<(config.style == .group4 ? 4 : 3), id: \.self) { group in
-                    HStack(spacing: 10) {
-                        Menu {
-                            ForEach([("house.fill", "系统"), ("play.rectangle.fill", "影音"),
-                                     ("cart.fill", "购物"), ("wrench.and.screwdriver.fill", "工具"),
-                                     ("gamecontroller.fill", "游戏"), ("music.note", "音乐"),
-                                     ("camera.fill", "拍照"), ("message.fill", "聊天"),
-                                     ("heart.fill", "生活"), ("star.fill", "收藏"),
-                                     ("briefcase.fill", "办公"), ("airplane", "出行")],
-                                    id: \.0) { symbol, title in
-                                Button {
-                                    config.groupIcons[group] = symbol
-                                } label: {
-                                    Label(title, systemImage: symbol)
-                                }
-                            }
-                        } label: {
-                            Image(systemName: config.groupIcons[group])
-                                .frame(width: 34, height: 34)
-                                .background(Color.secondary.opacity(0.12),
-                                            in: RoundedRectangle(cornerRadius: 9))
-                        }
-                        TextField("分组名称", text: Binding(
-                            get: { config.groupNames[group] },
-                            set: { config.groupNames[group] = $0 }))
-                            .textFieldStyle(.roundedBorder)
-                    }
-                }
-            }
-
             Text("图标形状").font(.subheadline).foregroundStyle(.secondary)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
@@ -369,13 +337,11 @@ struct EditorView: View {
                 Text("\(Int(config.iconScale * 100))%").monospacedDigit()
             }
             Toggle("显示 App 名字", isOn: $config.showNames)
-            if config.showNames || config.style == .clock
-                || config.style == .group4 || config.style == .group3 {
-                colorRow(title: config.style == .clock ? "指针/刻度颜色"
-                         : (config.style.isWide ? "分组名颜色" : "名字颜色"),
+            if config.showNames || config.style == .clock {
+                colorRow(title: config.style == .clock ? "指针/刻度颜色" : "名字颜色",
                          hex: $config.nameColorHex)
             }
-            if config.showNames || config.style.isWide {
+            if config.showNames {
                 HStack {
                     Text("名字大小")
                     Slider(value: $config.nameFontSize, in: 9...16, step: 0.5)
@@ -483,59 +449,105 @@ struct EditorView: View {
         }
     }
 
+    /// Tapping a filled icon opens this sheet (like the reference
+    /// video): current icon + app name at the top, a prominent
+    /// 「更换图片」 button right there, then rename / change app /
+    /// restore. The replace-image entry must be the first thing seen,
+    /// not buried in the slot list.
     private func slotEditor(index: Int) -> some View {
         NavigationStack {
             Form {
                 if let slot = config.slots[index] {
-                    Section("当前应用") {
-                        LabeledContent("名称", value: slot.name)
-                        LabeledContent("Bundle ID", value: slot.bundleID)
+                    Section {
+                        HStack(spacing: 14) {
+                            if let data = slot.iconData, let image = UIImage(data: data) {
+                                Image(uiImage: image)
+                                    .resizable().scaledToFit()
+                                    .frame(width: 56, height: 56)
+                                    .clipShape(RoundedRectangle(cornerRadius: 13,
+                                                                style: .continuous))
+                            } else {
+                                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                    .fill(Color.secondary.opacity(0.2))
+                                    .frame(width: 56, height: 56)
+                                    .overlay(Text(String(slot.name.prefix(1)))
+                                        .font(.title2.bold()))
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("当前图标").font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Text(slot.name).font(.headline).lineLimit(1)
+                                Text(slot.bundleID).font(.caption)
+                                    .foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                            Button {
+                                showSlotIconOptions = true
+                            } label: {
+                                Label("更换图片", systemImage: "photo")
+                                    .font(.subheadline.bold())
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        .padding(.vertical, 4)
+                        if slot.customIcon {
+                            Button("恢复原图标") {
+                                catalog.removeCustomIcon(for: slot.bundleID)
+                                if let entry = catalog.entries.first(where: { $0.bundleID == slot.bundleID }) {
+                                    config.slots[index]?.iconData =
+                                        ImageHelpers.resizedPNGData(catalog.icon(for: entry))
+                                }
+                                config.slots[index]?.customIcon = false
+                            }
+                        }
+                        Text("透明 PNG 原样保留，不加底、不裁圆；换好的图标会记住，下次勾选这个 App 自动用。透明图标建议把图标形状选「无形状」。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                     Section("改名") {
                         TextField("显示名称", text: Binding(
                             get: { config.slots[index]?.name ?? "" },
                             set: { config.slots[index]?.name = $0 }))
                     }
-                    Section("换图标") {
-                        PhotosPicker(selection: $slotPhoto, matching: .images) {
-                            Label("换图标（相册）", systemImage: "photo")
-                        }
-                        Button {
-                            showSlotFileImporter = true
-                        } label: {
-                            Label("换图标（文件）", systemImage: "folder")
-                        }
-                        Button("恢复原图标") {
-                            catalog.removeCustomIcon(for: slot.bundleID)
-                            if let entry = catalog.entries.first(where: { $0.bundleID == slot.bundleID }) {
-                                config.slots[index]?.iconData =
-                                    ImageHelpers.resizedPNGData(catalog.icon(for: entry))
-                            }
-                            config.slots[index]?.customIcon = false
-                        }
-                        Text("透明 PNG 原样保留，不加底、不裁圆；换好的图标会记住，下次勾选这个 App 自动用。透明图标建议把图标形状选「无形状」。")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
                     Section {
+                        Button {
+                            editSlotIndex = nil
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                replaceIndex = index
+                            }
+                        } label: {
+                            Label("更换 App", systemImage: "arrow.left.arrow.right")
+                        }
                         Button("测试打开这个 App") {
                             let result = PrivateLaunch.open(bundleID: slot.bundleID,
                                                             name: slot.name,
                                                             urlScheme: slot.urlScheme)
                             state.showToast(result.method)
                         }
+                        Button("清空这个格子", role: .destructive) {
+                            config.slots[index] = nil
+                            editSlotIndex = nil
+                        }
                     }
                 } else {
                     Text("这个格子是空的")
                 }
             }
-            .navigationTitle("编辑格子 \(index + 1)")
+            .navigationTitle("编辑图标")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { editSlotIndex = nil }
                 }
             }
+            .confirmationDialog("更换图片", isPresented: $showSlotIconOptions,
+                                titleVisibility: .visible) {
+                Button("从相册选取") { showSlotPhotoPicker = true }
+                Button("从文件选取") { showSlotFileImporter = true }
+                Button("取消", role: .cancel) {}
+            }
+            .photosPicker(isPresented: $showSlotPhotoPicker,
+                          selection: $slotPhoto, matching: .images)
             .onChange(of: slotPhoto) { _, item in
                 Task {
                     if let data = try? await item?.loadTransferable(type: Data.self),

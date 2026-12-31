@@ -94,7 +94,15 @@ enum SharedStore {
     static func set(withID id: String?) -> WidgetSetConfig? {
         let sets = loadSets()
         if let id, let match = sets.first(where: { $0.id == id }) { return match }
-        return sets.first
+        // No (or stale) selection: show the most recently edited set,
+        // not sets.first. Otherwise a freshly made orbit/clock set
+        // added to the home screen without long-press selection kept
+        // showing the old first (square grid) set.
+        return sets.max(by: { $0.updatedAt < $1.updatedAt })
+    }
+
+    static func mostRecentSet() -> WidgetSetConfig? {
+        loadSets().max(by: { $0.updatedAt < $1.updatedAt })
     }
 
     // MARK: - Diagnostics written by the widget extension / intents
@@ -115,6 +123,8 @@ enum SharedStore {
         var note: String?
         var clockEffectAvailable: Bool?
         var lastOrbitTapAt: Date?
+        var lastSetName: String?
+        var lastSetStyle: String?
     }
 
     static func loadDiag() -> DiagRecord {
