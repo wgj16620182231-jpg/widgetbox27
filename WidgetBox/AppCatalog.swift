@@ -218,7 +218,7 @@ final class AppCatalog: ObservableObject {
         }
         if let ownID = Bundle.main.bundleIdentifier, found[ownID] == nil {
             found[ownID] = CatalogEntry(name: "六豆组件盒", bundleID: ownID,
-                                        category: .user, version: "1.0.2", source: "本应用")
+                                        category: .user, version: "1.1.0", source: "本应用")
         }
         if found.count <= 2 {
             for (bundleID, name) in Self.commonApps where found[bundleID] == nil {

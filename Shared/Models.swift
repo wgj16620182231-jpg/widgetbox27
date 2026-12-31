@@ -22,6 +22,43 @@ enum BackgroundMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+
+/// Layout style of a saved set. The three home-screen widget kinds stay
+/// transparent / glass / color; the style travels inside the saved set,
+/// so long-pressing a widget and picking a set also picks its style.
+enum WidgetStyleKind: String, Codable, CaseIterable, Identifiable {
+    case grid = "4×4 图标"
+    case orbit = "轨道照片环"
+    case clock = "钟表盘"
+    case group4 = "四分组"
+    case group3 = "三分组"
+    case dotRing = "彩点环"
+    var id: String { rawValue }
+
+    /// How many app slots this style uses (storage always keeps 16).
+    var slotCount: Int {
+        switch self {
+        case .grid, .orbit, .group4: return 16
+        case .clock, .group3: return 12
+        case .dotRing: return 5
+        }
+    }
+
+    var isWide: Bool { self == .group4 || self == .group3 }
+    var hasCenterImage: Bool { self == .orbit || self == .clock || self == .dotRing }
+
+    var systemImage: String {
+        switch self {
+        case .grid: return "square.grid.4x3.fill"
+        case .orbit: return "circle.dotted.circle"
+        case .clock: return "clock"
+        case .group4: return "square.grid.2x2"
+        case .group3: return "rectangle.split.3x1"
+        case .dotRing: return "circle.hexagongrid"
+        }
+    }
+}
+
 enum IconShapeKind: String, Codable, CaseIterable, Identifiable {
     case none = "无形状"
     case rounded = "方形"
@@ -93,12 +130,54 @@ struct WidgetSetConfig: Codable, Identifiable, Hashable {
     var backgroundImageData: Data?
     var cornerRadius: Double = 28
     var updatedAt: Date = Date()
+    // MARK: v1.1.0 styles
+    var style: WidgetStyleKind = .grid
+    /// Center photo for orbit / clock / dot-ring styles.
+    var centerImageData: Data?
+    /// Orbit ring speed 0...1 (0 = still). Mapped to a rotation period.
+    var rotationSpeed: Double = 0.25
+    var groupNames: [String] = ["系统", "影音", "购物", "工具"]
+    var groupIcons: [String] = ["house.fill", "play.rectangle.fill", "cart.fill", "wrench.and.screwdriver.fill"]
+    /// Group-style icon corner radius in points (at widget scale).
+    var iconCornerRadius: Double = 10
+
+    var slotCount: Int { style.slotCount }
+    var filledInStyle: Int { slots.prefix(style.slotCount).compactMap { $0 }.count }
+
+    /// Seconds for one full orbit-ring turn; nil = ring stands still.
+    var orbitPeriod: Double? {
+        guard rotationSpeed > 0.01 else { return nil }
+        // 0.01 -> ~110s per turn, 1.0 -> 6s per turn, exponential feel.
+        return 110 * pow(6.0 / 110.0, rotationSpeed)
+    }
 
     var filledCount: Int { slots.compactMap { $0 }.count }
 
     mutating func normalize() {
         if slots.count < 16 { slots += Array(repeating: nil, count: 16 - slots.count) }
         if slots.count > 16 { slots = Array(slots.prefix(16)) }
+        let defaultNames = ["系统", "影音", "购物", "工具"]
+        let defaultIcons = ["house.fill", "play.rectangle.fill", "cart.fill", "wrench.and.screwdriver.fill"]
+        if groupNames.count < 4 { groupNames += Array(defaultNames[groupNames.count...]) }
+        if groupIcons.count < 4 { groupIcons += Array(defaultIcons[groupIcons.count...]) }
+    }
+
+    /// A fresh set in the given style with sensible defaults.
+    static func fresh(style: WidgetStyleKind, name: String) -> WidgetSetConfig {
+        var config = WidgetSetConfig(name: name)
+        config.style = style
+        config.slots = Array(repeating: nil, count: 16)
+        switch style {
+        case .orbit, .clock, .dotRing:
+            config.shape = .circle
+            config.showNames = false
+        case .group4, .group3:
+            config.shape = .none
+            config.showNames = false
+        case .grid:
+            break
+        }
+        return config
     }
 
     static func sample() -> WidgetSetConfig {
@@ -115,6 +194,48 @@ struct WidgetSetConfig: Codable, Identifiable, Hashable {
         ]
         config.slots = apps.map { SlotItem(bundleID: $0.0, name: $0.1) }
         return config
+    }
+}
+
+extension WidgetSetConfig {
+    enum CodingKeys: String, CodingKey {
+        case id, name, slots, shape, shapeColorHex, iconScale, showNames
+        case nameColorHex, nameFontSize, nameBold, gradientStartHex
+        case gradientEndHex, solidColorHex, useSolidColor
+        case backgroundImageData, cornerRadius, updatedAt
+        case style, centerImageData, rotationSpeed, groupNames, groupIcons
+        case iconCornerRadius
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "我的组件"
+        slots = try c.decodeIfPresent([SlotItem?].self, forKey: .slots)
+            ?? Array(repeating: nil, count: 16)
+        shape = try c.decodeIfPresent(IconShapeKind.self, forKey: .shape) ?? .none
+        shapeColorHex = try c.decodeIfPresent(String.self, forKey: .shapeColorHex) ?? "#FFFFFF"
+        iconScale = try c.decodeIfPresent(Double.self, forKey: .iconScale) ?? 0.62
+        showNames = try c.decodeIfPresent(Bool.self, forKey: .showNames) ?? true
+        nameColorHex = try c.decodeIfPresent(String.self, forKey: .nameColorHex) ?? "#111111"
+        nameFontSize = try c.decodeIfPresent(Double.self, forKey: .nameFontSize) ?? 12
+        nameBold = try c.decodeIfPresent(Bool.self, forKey: .nameBold) ?? false
+        gradientStartHex = try c.decodeIfPresent(String.self, forKey: .gradientStartHex) ?? "#A8D8F0"
+        gradientEndHex = try c.decodeIfPresent(String.self, forKey: .gradientEndHex) ?? "#F6C6D8"
+        solidColorHex = try c.decodeIfPresent(String.self, forKey: .solidColorHex) ?? "#EAF2FB"
+        useSolidColor = try c.decodeIfPresent(Bool.self, forKey: .useSolidColor) ?? false
+        backgroundImageData = try c.decodeIfPresent(Data.self, forKey: .backgroundImageData)
+        cornerRadius = try c.decodeIfPresent(Double.self, forKey: .cornerRadius) ?? 28
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+        style = try c.decodeIfPresent(WidgetStyleKind.self, forKey: .style) ?? .grid
+        centerImageData = try c.decodeIfPresent(Data.self, forKey: .centerImageData)
+        rotationSpeed = try c.decodeIfPresent(Double.self, forKey: .rotationSpeed) ?? 0.25
+        groupNames = try c.decodeIfPresent([String].self, forKey: .groupNames)
+            ?? ["系统", "影音", "购物", "工具"]
+        groupIcons = try c.decodeIfPresent([String].self, forKey: .groupIcons)
+            ?? ["house.fill", "play.rectangle.fill", "cart.fill", "wrench.and.screwdriver.fill"]
+        iconCornerRadius = try c.decodeIfPresent(Double.self, forKey: .iconCornerRadius) ?? 10
+        normalize()
     }
 }
 

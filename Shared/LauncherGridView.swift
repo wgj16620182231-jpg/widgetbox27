@@ -12,43 +12,28 @@ struct LauncherGridView: View {
     var interactive: Bool = false
     var showEmptyPlaceholders: Bool = false
     var onTapSlot: ((Int) -> Void)? = nil
+    /// Time the entry represents (clock hands / orbit fallback angle).
+    var date: Date = Date()
+    /// Manual orbit steps from tapping the center on the home screen.
+    var orbitStep: Int = 0
+    /// Editor-only orbit angle from drag-to-spin; nil on the desktop.
+    var previewOrbitAngle: Double? = nil
+    var onTapCenter: (() -> Void)? = nil
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                background
-                grid(size: geo.size)
+        if config.style == .grid {
+            GeometryReader { geo in
+                ZStack {
+                    WidgetBackgroundView(config: config, mode: mode)
+                    grid(size: geo.size)
+                }
             }
-        }
-    }
-
-    @ViewBuilder
-    private var background: some View {
-        switch mode {
-        case .transparent:
-            Color.clear
-        case .glass:
-            RoundedRectangle(cornerRadius: config.cornerRadius, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay(
-                    RoundedRectangle(cornerRadius: config.cornerRadius, style: .continuous)
-                        .stroke(Color.white.opacity(0.35), lineWidth: 1)
-                )
-        case .color:
-            if let data = config.backgroundImageData, let image = UIImage(data: data) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-                    .clipShape(RoundedRectangle(cornerRadius: config.cornerRadius, style: .continuous))
-            } else if config.useSolidColor {
-                RoundedRectangle(cornerRadius: config.cornerRadius, style: .continuous)
-                    .fill(Color(hex: config.solidColorHex))
-            } else {
-                RoundedRectangle(cornerRadius: config.cornerRadius, style: .continuous)
-                    .fill(LinearGradient(
-                        colors: [Color(hex: config.gradientStartHex), Color(hex: config.gradientEndHex)],
-                        startPoint: .topLeading, endPoint: .bottomTrailing))
-            }
+        } else {
+            StyleRootView(config: config, mode: mode, interactive: interactive,
+                          showEmptyPlaceholders: showEmptyPlaceholders,
+                          date: date, orbitStep: orbitStep,
+                          previewOrbitAngle: previewOrbitAngle,
+                          onTapSlot: onTapSlot, onTapCenter: onTapCenter)
         }
     }
 
@@ -156,48 +141,45 @@ struct LauncherGridView: View {
         .contentShape(Rectangle())
     }
 
-    @ViewBuilder
     private func iconView(slot: SlotItem, size: CGFloat) -> some View {
-        let image = slot.iconData.flatMap { UIImage(data: $0) }
-        if config.shape == .none {
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .widgetAccentedRenderingMode(.fullColor)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: size, height: size)
-            } else {
-                placeholderTile(name: slot.name, size: size)
-            }
-        } else {
-            ZStack {
-                IconShape(kind: config.shape)
-                    .fill(Color(hex: config.shapeColorHex))
-                if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .widgetAccentedRenderingMode(.fullColor)
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: size, height: size)
-                        .clipShape(IconShape(kind: config.shape))
-                } else {
-                    Text(String(slot.name.prefix(1)))
-                        .font(.system(size: size * 0.42, weight: .semibold))
-                        .foregroundStyle(.primary)
-                }
-            }
-            .frame(width: size, height: size)
-        }
+        SlotIconView(slot: slot, size: size, shape: config.shape,
+                     shapeColorHex: config.shapeColorHex)
     }
 
-    private func placeholderTile(name: String, size: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-            .fill(Color.gray.opacity(0.35))
-            .frame(width: size, height: size)
-            .overlay(
-                Text(String(name.prefix(1)))
-                    .font(.system(size: size * 0.42, weight: .semibold))
-                    .foregroundStyle(.white)
-            )
+}
+
+/// Background shared by every style: clear for true-transparent,
+/// material for glass, gradient/solid/image for the color kind.
+struct WidgetBackgroundView: View {
+    var config: WidgetSetConfig
+    var mode: BackgroundMode
+
+    var body: some View {
+        switch mode {
+        case .transparent:
+            Color.clear
+        case .glass:
+            RoundedRectangle(cornerRadius: config.cornerRadius, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: config.cornerRadius, style: .continuous)
+                        .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                )
+        case .color:
+            if let data = config.backgroundImageData, let image = UIImage(data: data) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .clipShape(RoundedRectangle(cornerRadius: config.cornerRadius, style: .continuous))
+            } else if config.useSolidColor {
+                RoundedRectangle(cornerRadius: config.cornerRadius, style: .continuous)
+                    .fill(Color(hex: config.solidColorHex))
+            } else {
+                RoundedRectangle(cornerRadius: config.cornerRadius, style: .continuous)
+                    .fill(LinearGradient(
+                        colors: [Color(hex: config.gradientStartHex), Color(hex: config.gradientEndHex)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
+        }
     }
 }

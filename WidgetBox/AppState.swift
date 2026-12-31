@@ -43,9 +43,9 @@ final class AppState: ObservableObject {
         persist()
     }
 
-    func addSet() -> WidgetSetConfig {
-        var config = WidgetSetConfig(name: "新组件 \(sets.count + 1)")
-        config.slots = Array(repeating: nil, count: 16)
+    func addSet(style: WidgetStyleKind = .grid) -> WidgetSetConfig {
+        var config = WidgetSetConfig.fresh(
+            style: style, name: "\(style.rawValue) \(sets.count + 1)")
         sets.append(config)
         persist()
         return config

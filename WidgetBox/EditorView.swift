@@ -13,6 +13,16 @@ struct EditorView: View {
     @State private var backgroundPhoto: PhotosPickerItem?
     @State private var slotPhoto: PhotosPickerItem?
     @State private var showSlotFileImporter = false
+    @State private var centerPhoto: PhotosPickerItem?
+    @State private var showCenterPhotoPicker = false
+    @State private var showCenterFileImporter = false
+    @State private var showCenterOptions = false
+    /// Orbit / dot-ring preview angle from drag-to-spin (editor only;
+    /// the desktop ring turns by itself and taps advance one slot).
+    @State private var previewAngle: Double = 0
+    @State private var lastDragAngle: Double? = nil
+    @State private var dragVelocity: Double = 0
+    @State private var lastDragTime: Date? = nil
 
     var body: some View {
         ScrollView {
@@ -40,9 +50,9 @@ struct EditorView: View {
         .onAppear { refreshSlotsFromCatalog() }
         .onChange(of: catalog.iconVersion) { _, _ in refreshSlotsFromCatalog() }
         .sheet(isPresented: $showMultiPicker) {
-            AppPickerView(multiSelect: true, maxCount: 16) { entries in
+            AppPickerView(multiSelect: true, maxCount: config.slotCount) { entries in
                 config.slots = Array(repeating: nil, count: 16)
-                for (index, entry) in entries.prefix(16).enumerated() {
+                for (index, entry) in entries.prefix(config.slotCount).enumerated() {
                     config.slots[index] = catalog.slot(from: entry)
                 }
             }
@@ -60,6 +70,36 @@ struct EditorView: View {
             get: { editSlotIndex.map { IdentifiedIndex(value: $0) } },
             set: { editSlotIndex = $0?.value })) { identified in
             slotEditor(index: identified.value)
+        }
+        .onChange(of: centerPhoto) { _, item in
+            Task {
+                if let data = try? await item?.loadTransferable(type: Data.self),
+                   let image = UIImage(data: data) {
+                    config.centerImageData = ImageHelpers.resizedPNGData(image, maxSide: 900)
+                }
+            }
+        }
+        .photosPicker(isPresented: $showCenterPhotoPicker,
+                      selection: $centerPhoto, matching: .images)
+        .fileImporter(isPresented: $showCenterFileImporter,
+                      allowedContentTypes: [.png, .image]) { result in
+            guard case .success(let url) = result else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let data = try? Data(contentsOf: url),
+               let image = UIImage(data: data) {
+                config.centerImageData = ImageHelpers.resizedPNGData(image, maxSide: 900)
+            }
+        }
+        .confirmationDialog("中间图片", isPresented: $showCenterOptions) {
+            Button("从相册换") { showCenterPhotoPicker = true }
+            Button("从文件换") { showCenterFileImporter = true }
+            if config.centerImageData != nil {
+                Button("去掉中间图片", role: .destructive) {
+                    config.centerImageData = nil
+                }
+            }
+            Button("取消", role: .cancel) {}
         }
         .onChange(of: backgroundPhoto) { _, item in
             Task {
@@ -96,24 +136,38 @@ struct EditorView: View {
             }
             .pickerStyle(.segmented)
 
-            ZStack {
-                // Simulated wallpaper behind the preview only; the widget
-                // itself draws no background in transparent mode.
-                LinearGradient(colors: [Color(hex: "#E9EEF4"), Color(hex: "#D8E4EE"), Color(hex: "#F3E8EE")],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                LauncherGridView(config: config, mode: previewMode,
-                                 showEmptyPlaceholders: true) { index in
-                    replaceIndex = index
+            GeometryReader { geo in
+                ZStack {
+                    // Simulated wallpaper behind the preview only; the widget
+                    // itself draws no background in transparent mode.
+                    LinearGradient(colors: [Color(hex: "#E9EEF4"), Color(hex: "#D8E4EE"), Color(hex: "#F3E8EE")],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        LauncherGridView(config: config, mode: previewMode,
+                                         showEmptyPlaceholders: true,
+                                         date: context.date,
+                                         previewOrbitAngle: previewAngle,
+                                         onTapSlot: { index in
+                                             replaceIndex = index
+                                         },
+                                         onTapCenter: {
+                                             showCenterOptions = true
+                                         })
+                    }
+                    .padding(10)
                 }
-                .padding(10)
+                .gesture(spinGesture(center: CGPoint(x: geo.size.width / 2,
+                                                      y: geo.size.height / 2)),
+                         including: (config.style == .orbit || config.style == .dotRing)
+                            ? .all : .subviews)
             }
-            .aspectRatio(1, contentMode: .fit)
+            .aspectRatio(config.style.isWide ? 2.14 : 1, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 30, style: .continuous)
                     .stroke(Color.secondary.opacity(0.25), lineWidth: 1))
 
-            Text("预览底色是模拟壁纸；真透明模式下小组件本身没有背景，换壁纸、挪位置都照样透明。点任意格子换 App。")
+            Text(previewHint)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
 
@@ -132,10 +186,60 @@ struct EditorView: View {
                 }
                 .buttonStyle(.bordered)
             }
-            Text("已填 \(config.filledCount)/16 格")
+            Text("已填 \(config.filledInStyle)/\(config.slotCount) 格")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private var previewHint: String {
+        switch config.style {
+        case .orbit:
+            return "点图标换 App，点中间照片换图；按住环滑动可以甩着转。桌面上环会自己慢慢转，点中间照片转一格（桌面小组件系统不给滑动手势）。"
+        case .clock:
+            return "指针和系统时间同步，桌面上会自己走。点图标换 App，中间图片在下方更换。"
+        case .dotRing:
+            return "点图标换 App，点中间图片换图；按住滑动可以甩着转，桌面上点中间图片转一格。"
+        case .group4, .group3:
+            return "点图标换 App。分组样式建议用中号（宽）小组件添加，大号也能用。"
+        case .grid:
+            return "预览底色是模拟壁纸；真透明模式下小组件本身没有背景，换壁纸、挪位置都照样透明。点任意格子换 App。"
+        }
+    }
+
+    /// Drag around the center to spin the orbit / dot ring in the
+    /// preview, with a flick on release. Other styles ignore it.
+    private func spinGesture(center: CGPoint) -> some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                guard config.style == .orbit || config.style == .dotRing else { return }
+                let angle = Double(atan2(value.location.y - center.y,
+                                         value.location.x - center.x)) * 180 / .pi
+                if let last = lastDragAngle {
+                    var delta = angle - last
+                    if delta > 180 { delta -= 360 }
+                    if delta < -180 { delta += 360 }
+                    previewAngle += delta
+                    if let lastTime = lastDragTime {
+                        let dt = max(value.time.timeIntervalSince(lastTime), 0.001)
+                        dragVelocity = delta / dt
+                    }
+                }
+                lastDragAngle = angle
+                lastDragTime = value.time
+            }
+            .onEnded { _ in
+                lastDragAngle = nil
+                lastDragTime = nil
+                guard config.style == .orbit || config.style == .dotRing else { return }
+                let fling = max(-720, min(720, dragVelocity * 0.35))
+                if abs(fling) > 20 {
+                    withAnimation(.easeOut(duration: 1.1)) {
+                        previewAngle += fling
+                    }
+                }
+                dragVelocity = 0
+            }
     }
 
     private var controls: some View {
@@ -143,6 +247,98 @@ struct EditorView: View {
             Text("样式").font(.headline)
             TextField("组件名称", text: $config.name)
                 .textFieldStyle(.roundedBorder)
+
+            Text("组件样式").font(.subheadline).foregroundStyle(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(WidgetStyleKind.allCases) { style in
+                        Button {
+                            config.style = style
+                            if style == .orbit || style == .clock || style == .dotRing {
+                                config.shape = .circle
+                            }
+                        } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: style.systemImage)
+                                    .font(.system(size: 22))
+                                    .frame(width: 40, height: 40)
+                                Text(style.rawValue).font(.caption2)
+                            }
+                            .padding(6)
+                            .background(config.style == style
+                                        ? Color.accentColor.opacity(0.12) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 12))
+                            .foregroundStyle(config.style == style
+                                             ? Color.accentColor : Color.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if config.style == .orbit {
+                HStack {
+                    Text("转动速度")
+                    Slider(value: $config.rotationSpeed, in: 0...1)
+                    Text(config.rotationSpeed <= 0.01 ? "停"
+                         : "\(Int(config.orbitPeriod ?? 0))秒/圈")
+                        .monospacedDigit()
+                        .font(.footnote)
+                }
+                Text("转得越快点图标越容易点偏；桌面上点中间照片可以手动转一格。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+
+            if config.style.hasCenterImage {
+                HStack {
+                    Text(config.style == .clock ? "表盘中间图片" : "中间图片")
+                    Spacer()
+                    Button("从相册换") { showCenterPhotoPicker = true }
+                    Button("从文件换") { showCenterFileImporter = true }
+                    if config.centerImageData != nil {
+                        Button("去掉", role: .destructive) {
+                            config.centerImageData = nil
+                        }
+                    }
+                }
+                .font(.subheadline)
+            }
+
+            if config.style == .group4 || config.style == .group3 {
+                HStack {
+                    Text("图标圆角度数")
+                    Slider(value: $config.iconCornerRadius, in: 0...24, step: 1)
+                    Text("\(Int(config.iconCornerRadius))").monospacedDigit()
+                }
+                ForEach(0..<(config.style == .group4 ? 4 : 3), id: \.self) { group in
+                    HStack(spacing: 10) {
+                        Menu {
+                            ForEach([("house.fill", "系统"), ("play.rectangle.fill", "影音"),
+                                     ("cart.fill", "购物"), ("wrench.and.screwdriver.fill", "工具"),
+                                     ("gamecontroller.fill", "游戏"), ("music.note", "音乐"),
+                                     ("camera.fill", "拍照"), ("message.fill", "聊天"),
+                                     ("heart.fill", "生活"), ("star.fill", "收藏"),
+                                     ("briefcase.fill", "办公"), ("airplane", "出行")],
+                                    id: \.0) { symbol, title in
+                                Button {
+                                    config.groupIcons[group] = symbol
+                                } label: {
+                                    Label(title, systemImage: symbol)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: config.groupIcons[group])
+                                .frame(width: 34, height: 34)
+                                .background(Color.secondary.opacity(0.12),
+                                            in: RoundedRectangle(cornerRadius: 9))
+                        }
+                        TextField("分组名称", text: Binding(
+                            get: { config.groupNames[group] },
+                            set: { config.groupNames[group] = $0 }))
+                            .textFieldStyle(.roundedBorder)
+                    }
+                }
+            }
 
             Text("图标形状").font(.subheadline).foregroundStyle(.secondary)
             ScrollView(.horizontal, showsIndicators: false) {
@@ -173,8 +369,13 @@ struct EditorView: View {
                 Text("\(Int(config.iconScale * 100))%").monospacedDigit()
             }
             Toggle("显示 App 名字", isOn: $config.showNames)
-            if config.showNames {
-                colorRow(title: "名字颜色", hex: $config.nameColorHex)
+            if config.showNames || config.style == .clock
+                || config.style == .group4 || config.style == .group3 {
+                colorRow(title: config.style == .clock ? "指针/刻度颜色"
+                         : (config.style.isWide ? "分组名颜色" : "名字颜色"),
+                         hex: $config.nameColorHex)
+            }
+            if config.showNames || config.style.isWide {
                 HStack {
                     Text("名字大小")
                     Slider(value: $config.nameFontSize, in: 9...16, step: 0.5)
@@ -241,7 +442,7 @@ struct EditorView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("格子顺序（长按拖动排序）").font(.headline)
             List {
-                ForEach(0..<16, id: \.self) { index in
+                ForEach(0..<config.slotCount, id: \.self) { index in
                     HStack(spacing: 10) {
                         Text("\(index + 1)").foregroundStyle(.secondary).monospacedDigit()
                         if let slot = config.slots[index] {
@@ -271,10 +472,12 @@ struct EditorView: View {
                     }
                 }
                 .onMove { source, destination in
-                    config.slots.move(fromOffsets: source, toOffset: destination)
+                    var visible = Array(config.slots.prefix(config.slotCount))
+                    visible.move(fromOffsets: source, toOffset: destination)
+                    config.slots.replaceSubrange(0..<config.slotCount, with: visible)
                 }
             }
-            .frame(height: 420)
+            .frame(height: CGFloat(config.slotCount) * 52 + 20)
             .listStyle(.plain)
             .environment(\.editMode, .constant(.active))
         }

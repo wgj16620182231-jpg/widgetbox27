@@ -5,6 +5,7 @@ struct LauncherEntry: TimelineEntry {
     var date: Date
     var config: WidgetSetConfig
     var mode: BackgroundMode
+    var orbitStep: Int = 0
 }
 
 struct LauncherProvider: AppIntentTimelineProvider {
@@ -19,7 +20,32 @@ struct LauncherProvider: AppIntentTimelineProvider {
     }
 
     func timeline(for configuration: SelectSetIntent, in context: Context) async -> Timeline<LauncherEntry> {
-        Timeline(entries: [entry(for: configuration)], policy: .never)
+        let first = entry(for: configuration)
+        let style = first.config.style
+        // Clock hands and the orbit ring normally turn continuously via
+        // the private clock-hand effect, so one entry is enough. If the
+        // effect cannot be built on this iOS, fall back to per-minute
+        // entries: hands stay accurate and the ring steps around.
+        let needsMotion = style == .clock || style == .orbit
+        if needsMotion && !ClockHand.effectAvailable() {
+            let now = Date()
+            let start = Calendar.current.dateInterval(of: .minute, for: now)?.start ?? now
+            var entries: [LauncherEntry] = []
+            for minute in 0..<45 {
+                var entry = first
+                entry.date = start.addingTimeInterval(Double(minute) * 60)
+                entries.append(entry)
+            }
+            let reload = start.addingTimeInterval(45 * 60)
+            return Timeline(entries: entries, policy: .after(reload))
+        }
+        if needsMotion {
+            // Refresh occasionally so the center-tap step and any saved
+            // changes land even if a reload is missed.
+            return Timeline(entries: [first],
+                            policy: .after(Date().addingTimeInterval(3600)))
+        }
+        return Timeline(entries: [first], policy: .never)
     }
 
     private func entry(for configuration: SelectSetIntent) -> LauncherEntry {
@@ -30,9 +56,11 @@ struct LauncherProvider: AppIntentTimelineProvider {
             record.descriptorTransformCount = DescriptorHook.transformCount()
             record.descriptorLastError = DescriptorHook.lastError()
             record.lastKindSeen = DescriptorHook.lastKindSeen() ?? mode.kind
+            record.clockEffectAvailable = ClockHand.effectAvailable()
         }
         let config = SharedStore.set(withID: configuration.set?.id) ?? .sample()
-        return LauncherEntry(date: Date(), config: config, mode: mode)
+        return LauncherEntry(date: Date(), config: config, mode: mode,
+                             orbitStep: SharedStore.orbitStep(forSet: config.id))
     }
 }
 
@@ -40,7 +68,8 @@ struct LauncherWidgetView: View {
     var entry: LauncherEntry
 
     var body: some View {
-        LauncherGridView(config: entry.config, mode: entry.mode, interactive: true)
+        LauncherGridView(config: entry.config, mode: entry.mode, interactive: true,
+                         date: entry.date, orbitStep: entry.orbitStep)
             .containerBackground(for: .widget) {
                 switch entry.mode {
                 case .transparent, .glass:
@@ -73,8 +102,8 @@ struct TransparentLauncherWidget: Widget {
             LauncherWidgetView(entry: entry)
         }
         .configurationDisplayName("\u{2800}")
-        .description("六豆组件盒 · 真透明 4×4 图标组件。添加后下方不显示名称，长按可选择保存的组件。")
-        .supportedFamilies([.systemLarge, .systemExtraLargePortrait])
+        .description("六豆组件盒 · 真透明图标组件（4×4/轨道环/钟表/分组/彩点环）。添加后下方不显示名称，长按选择保存的组件决定样式。")
+        .supportedFamilies([.systemMedium, .systemLarge, .systemExtraLargePortrait])
         .contentMarginsDisabled()
         .containerBackgroundRemovable(true)
     }
@@ -88,8 +117,8 @@ struct GlassLauncherWidget: Widget {
             LauncherWidgetView(entry: entry)
         }
         .configurationDisplayName("\u{2800}")
-        .description("六豆组件盒 · 玻璃模糊 4×4 图标组件。添加后下方不显示名称，长按可选择保存的组件。")
-        .supportedFamilies([.systemLarge, .systemExtraLargePortrait])
+        .description("六豆组件盒 · 玻璃模糊图标组件。添加后下方不显示名称，长按选择保存的组件决定样式。")
+        .supportedFamilies([.systemMedium, .systemLarge, .systemExtraLargePortrait])
         .contentMarginsDisabled()
         .containerBackgroundRemovable(true)
     }
@@ -103,8 +132,8 @@ struct ColorLauncherWidget: Widget {
             LauncherWidgetView(entry: entry)
         }
         .configurationDisplayName("\u{2800}")
-        .description("六豆组件盒 · 彩色背景 4×4 图标组件。添加后下方不显示名称，长按可选择保存的组件。")
-        .supportedFamilies([.systemLarge, .systemExtraLargePortrait])
+        .description("六豆组件盒 · 彩色背景图标组件。添加后下方不显示名称，长按选择保存的组件决定样式。")
+        .supportedFamilies([.systemMedium, .systemLarge, .systemExtraLargePortrait])
         .contentMarginsDisabled()
         .containerBackgroundRemovable(false)
     }

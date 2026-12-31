@@ -54,7 +54,8 @@ struct LibraryView: View {
                             HStack {
                                 Text(config.name).font(.headline)
                                 Spacer()
-                                Text("\(config.filledCount)/16").foregroundStyle(.secondary)
+                                Text("\(config.style.rawValue) · \(config.filledInStyle)/\(config.slotCount)")
+                                    .font(.footnote).foregroundStyle(.secondary)
                                 Menu {
                                     Button("改名") {
                                         renaming = config
@@ -72,7 +73,7 @@ struct LibraryView: View {
                                 LauncherGridView(config: config, mode: .transparent)
                                     .padding(8)
                             }
-                            .aspectRatio(1, contentMode: .fit)
+                            .aspectRatio(config.style.isWide ? 2.14 : 1, contentMode: .fit)
                             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                             .onTapGesture { editing = config }
                         }
@@ -86,8 +87,14 @@ struct LibraryView: View {
             .navigationTitle("六豆组件盒")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        editing = state.addSet()
+                    Menu {
+                        ForEach(WidgetStyleKind.allCases) { style in
+                            Button {
+                                editing = state.addSet(style: style)
+                            } label: {
+                                Label(style.rawValue, systemImage: style.systemImage)
+                            }
+                        }
                     } label: {
                         Label("新建组件", systemImage: "plus")
                     }
@@ -115,7 +122,7 @@ struct LibraryView: View {
     private var addToHomeScreenHelp: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("怎么放到桌面").font(.headline)
-            Text("1. 长按桌面空白处 → 编辑 → 添加小组件。我们的 App 名字是空白的（为了桌面无名），在列表里认彩色格子图标，名字处是空的那个就是。\n2. 三个入口靠说明区分：真透明、玻璃模糊、彩色背景，选大号添加。\n3. 添加后小组件下方不会显示名称，只有图标和 App 名字；桌面上 App 图标下面也是空白。\n4. 长按小组件 → 编辑小组件 → 选择要显示的那一套。")
+            Text("1. 长按桌面空白处 → 编辑 → 添加小组件。我们的 App 名字是空白的（为了桌面无名），在列表里认彩色格子图标，名字处是空的那个就是。\n2. 三个入口靠说明区分：真透明、玻璃模糊、彩色背景。4×4/轨道环/钟表/彩点环选大号，分组选大号或中号（宽）。\n3. 添加后小组件下方不会显示名称，只有图标和 App 名字；桌面上 App 图标下面也是空白。\n4. 长按小组件 → 编辑小组件 → 选择要显示的那一套，样式随套装决定。保存多套全部免费。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -369,6 +376,17 @@ struct DiagnosticsView: View {
                         row("descriptor 改写错误", descriptorError)
                     }
                     row("最近小组件 kind", diag.lastKindSeen ?? "无")
+                    row("时钟/转动效果（私有接口）",
+                        diag.clockEffectAvailable.map {
+                            $0 ? "已构造成功，指针与轨道环连续转动"
+                               : "构造失败，已用每分钟刷新兜底"
+                        } ?? "还没记录（桌面小组件刷新后显示）")
+                    row("本进程时钟效果构造",
+                        ClockHand.effectAvailable() ? "成功" : "失败")
+                    if let tap = diag.lastOrbitTapAt {
+                        row("轨道环中心最近点击",
+                            tap.formatted(date: .numeric, time: .standard))
+                    }
                 }
                 Section("小组件入口") {
                     row("真透明", WidgetKindID.transparent)
@@ -430,6 +448,7 @@ struct DiagnosticsView: View {
         LSApplicationWorkspace: \(PrivateLaunch.workspaceClassExists())，打开方法: \(PrivateLaunch.openSelectorExists())
         descriptor 类(小组件进程): \(String(describing: diag.descriptorClassFound))，钩子: \(String(describing: diag.descriptorHookInstalled))，XPC类: \(String(describing: diag.exportedObjectClassFound))，改写次数: \(String(describing: diag.descriptorTransformCount))，改写错误: \(diag.descriptorLastError ?? "无")，kind: \(diag.lastKindSeen ?? "无")
         补全错误: \(catalog.lastLookupError ?? "无")
+        时钟转动效果: 小组件进程=\(String(describing: diag.clockEffectAvailable)) 本进程=\(ClockHand.effectAvailable())
         最近打开: \(diag.lastOpenName ?? "无") \(diag.lastOpenBundleID ?? "") \(diag.lastOpenMethod ?? "") 成功=\(String(describing: diag.lastOpenSuccess))
         日志:
         \(catalog.log.joined(separator: "\n"))

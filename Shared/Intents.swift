@@ -69,3 +69,24 @@ struct SelectSetIntent: WidgetConfigurationIntent {
 
     init() {}
 }
+
+/// Tapping the orbit / dot-ring center on the home screen. Widgets get
+/// no swipe gesture from the system, so this is the desktop substitute
+/// for the in-app flick-to-spin: each tap advances the ring one slot.
+struct RotateOrbitIntent: AppIntent {
+    static var title: LocalizedStringResource = "转动图标环"
+    static var description = IntentDescription("让轨道图标环转一格")
+    static var openAppWhenRun: Bool = false
+
+    @Parameter(title: "组件 ID")
+    var setID: String
+
+    init() { setID = "" }
+    init(setID: String) { self.setID = setID }
+
+    func perform() async throws -> some IntentResult {
+        _ = SharedStore.advanceOrbitStep(forSet: setID)
+        SharedStore.updateDiag { $0.lastOrbitTapAt = Date() }
+        return .result()
+    }
+}

@@ -113,6 +113,8 @@ enum SharedStore {
         var lastOpenSuccess: Bool?
         var lastOpenAt: Date?
         var note: String?
+        var clockEffectAvailable: Bool?
+        var lastOrbitTapAt: Date?
     }
 
     static func loadDiag() -> DiagRecord {
@@ -132,5 +134,39 @@ enum SharedStore {
         if let data = try? JSONEncoder().encode(record) {
             try? data.write(to: dir.appendingPathComponent(diagFile), options: .atomic)
         }
+    }
+
+    // MARK: - Orbit ring manual step (tap center on the home screen)
+    //
+    // Home-screen widgets get no swipe gestures, so tapping the orbit
+    // center advances the ring by one slot through an AppIntent. The
+    // step count lives in the shared container, keyed by set id.
+
+    private static let orbitFile = "orbit-steps.json"
+
+    static func orbitStep(forSet id: String) -> Int {
+        guard let url = containerURL()?.appendingPathComponent(orbitFile),
+              let data = try? Data(contentsOf: url),
+              let steps = try? JSONDecoder().decode([String: Int].self, from: data) else {
+            return 0
+        }
+        return steps[id] ?? 0
+    }
+
+    @discardableResult
+    static func advanceOrbitStep(forSet id: String) -> Int {
+        guard let dir = containerURL() else { return 0 }
+        let url = dir.appendingPathComponent(orbitFile)
+        var steps: [String: Int] = [:]
+        if let data = try? Data(contentsOf: url),
+           let decoded = try? JSONDecoder().decode([String: Int].self, from: data) {
+            steps = decoded
+        }
+        let next = (steps[id] ?? 0) + 1
+        steps[id] = next
+        if let data = try? JSONEncoder().encode(steps) {
+            try? data.write(to: url, options: .atomic)
+        }
+        return next
     }
 }
