@@ -1,0 +1,56 @@
+workflows:
+  widgetbox-ipa:
+    name: WidgetBox IPA
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+    scripts:
+      - name: Install XcodeGen
+        script: brew install xcodegen
+      - name: Generate project
+        script: xcodegen generate
+      - name: Build unsigned
+        script: |
+          xcodebuild \
+            -project WidgetBox.xcodeproj \
+            -scheme WidgetBox \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+      - name: Package and verify IPA
+        script: |
+          set -e
+          rm -rf Payload WidgetBox-unsigned-v1.0.0.ipa
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/WidgetBox.app Payload/
+          APP=Payload/WidgetBox.app
+          echo "--- bundle info ---"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' $APP/Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' $APP/Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' $APP/Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' $APP/Info.plist
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' $APP/Info.plist)" = "com.wgj.widgetbox"
+          echo "--- widget extension ---"
+          ls $APP/PlugIns
+          APPEX=$(ls -d $APP/PlugIns/*.appex | head -1)
+          test -n "$APPEX"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' $APPEX/Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' $APPEX/Info.plist
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' $APPEX/Info.plist)" = "com.wgj.widgetbox.widget"
+          echo "--- icon check ---"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons' $APP/Info.plist || { echo "ICON MISSING"; exit 1; }
+          ls $APP | grep -iE 'appicon.*\.png' || { echo "ICON PNG MISSING"; exit 1; }
+          echo "--- architecture ---"
+          file $APP/WidgetBox
+          file $APPEX/$(basename $APPEX .appex)
+          zip -qry WidgetBox-unsigned-v1.0.0.ipa Payload
+          ls -lh WidgetBox-unsigned-v1.0.0.ipa
+    artifacts:
+      - WidgetBox-unsigned-v1.0.0.ipa

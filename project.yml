@@ -1,0 +1,91 @@
+name: WidgetBox
+options:
+  bundleIdPrefix: com.wgj
+  deploymentTarget:
+    iOS: "27.0"
+  createIntermediateGroups: true
+targets:
+  WidgetBox:
+    type: application
+    platform: iOS
+    sources:
+      - WidgetBox
+      - Shared
+    dependencies:
+      - target: WidgetBoxWidget
+        embed: true
+    info:
+      path: WidgetBox/Info.plist
+      properties:
+        CFBundleDisplayName: 六豆组件盒
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSPhotoLibraryUsageDescription: 选择图标图片或小组件背景图
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+    entitlements:
+      path: WidgetBox/WidgetBox.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.wgj.widgetbox
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.wgj.widgetbox
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_OBJC_BRIDGING_HEADER: WidgetBox/WidgetBox-Bridging-Header.h
+        CLANG_ENABLE_MODULES: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGETBOX_APP"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+  WidgetBoxWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - WidgetBoxWidget
+      - Shared
+    info:
+      path: WidgetBoxWidget/Info.plist
+      properties:
+        CFBundleDisplayName: "\u200B"
+        CFBundleName: "\u200B"
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: WidgetBoxWidget/WidgetBoxWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.wgj.widgetbox
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.wgj.widgetbox.widget
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_OBJC_BRIDGING_HEADER: WidgetBoxWidget/WidgetBoxWidget-Bridging-Header.h
+        CLANG_ENABLE_MODULES: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGETBOX_WIDGET"
+        SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
+schemes:
+  WidgetBox:
+    build:
+      targets:
+        WidgetBox: all
+    run:
+      config: Debug
+    archive:
+      config: Release

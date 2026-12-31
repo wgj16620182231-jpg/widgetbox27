@@ -1,0 +1,366 @@
+import SwiftUI
+
+struct ContentView: View {
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var catalog: AppCatalog
+
+    var body: some View {
+        TabView {
+            LibraryView()
+                .tabItem { Label("组件库", systemImage: "square.grid.2x2") }
+            CatalogView()
+                .tabItem { Label("全部应用", systemImage: "app.badge") }
+            DiagnosticsView()
+                .tabItem { Label("诊断", systemImage: "stethoscope") }
+        }
+        .overlay(alignment: .bottom) {
+            if let toast = state.toast {
+                Text(toast)
+                    .font(.footnote)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.bottom, 64)
+                    .transition(.opacity)
+            }
+        }
+        .task {
+            if catalog.entries.isEmpty { await catalog.refresh() }
+        }
+    }
+}
+
+struct LibraryView: View {
+    @EnvironmentObject var state: AppState
+    @State private var editing: WidgetSetConfig?
+    @State private var renaming: WidgetSetConfig?
+    @State private var renameText = ""
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    if state.saveFailed {
+                        Label("共享容器不可达，保存的组件小组件可能读不到，请看诊断页",
+                              systemImage: "exclamationmark.triangle")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    ForEach(state.sets) { config in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(config.name).font(.headline)
+                                Spacer()
+                                Text("\(config.filledCount)/16").foregroundStyle(.secondary)
+                                Menu {
+                                    Button("改名") {
+                                        renaming = config
+                                        renameText = config.name
+                                    }
+                                    Button("复制一份") { state.duplicate(config) }
+                                    Button("删除", role: .destructive) { state.delete(config) }
+                                } label: {
+                                    Image(systemName: "ellipsis.circle")
+                                }
+                            }
+                            ZStack {
+                                LinearGradient(colors: [Color(hex: "#E9EEF4"), Color(hex: "#F3E8EE")],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                                LauncherGridView(config: config, mode: .transparent)
+                                    .padding(8)
+                            }
+                            .aspectRatio(1, contentMode: .fit)
+                            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                            .onTapGesture { editing = config }
+                        }
+                        .padding()
+                        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 20))
+                    }
+                    addToHomeScreenHelp
+                }
+                .padding()
+            }
+            .navigationTitle("六豆组件盒")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        editing = state.addSet()
+                    } label: {
+                        Label("新建组件", systemImage: "plus")
+                    }
+                }
+            }
+            .navigationDestination(item: $editing) { config in
+                EditorView(config: config)
+            }
+            .alert("改名", isPresented: Binding(
+                get: { renaming != nil },
+                set: { if !$0 { renaming = nil } })) {
+                TextField("名称", text: $renameText)
+                Button("取消", role: .cancel) { renaming = nil }
+                Button("保存") {
+                    if var config = renaming {
+                        config.name = renameText
+                        state.update(config)
+                    }
+                    renaming = nil
+                }
+            }
+        }
+    }
+
+    private var addToHomeScreenHelp: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("怎么放到桌面").font(.headline)
+            Text("1. 长按桌面空白处 → 编辑 → 添加小组件 → 搜「六豆组件盒」。\n2. 三个入口长得一样，靠说明区分：真透明、玻璃模糊、彩色背景，选大号添加。\n3. 添加后下方不会显示小组件名称，只有图标和 App 名字。\n4. 长按小组件 → 编辑小组件 → 选择要显示的那一套。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+struct CatalogView: View {
+    @EnvironmentObject var catalog: AppCatalog
+    @State private var search = ""
+    @State private var filter: CatalogFilter = .recommended
+    @State private var showCustomAdd = false
+    @State private var detail: CatalogEntry?
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if catalog.isLoading || catalog.isLookingUp {
+                    HStack {
+                        ProgressView()
+                        Text(catalog.isLoading
+                             ? "正在识别全部应用…"
+                             : "正在补全名称和图标 \(catalog.lookupDone)/\(catalog.lookupTotal)")
+                            .font(.footnote)
+                        Spacer()
+                    }
+                    .padding(.horizontal)
+                    .padding(.vertical, 6)
+                    .background(Color.accentColor.opacity(0.12))
+                }
+                List {
+                    ForEach(catalog.filtered(filter, search: search)) { entry in
+                        Button { detail = entry } label: {
+                            HStack(spacing: 12) {
+                                Image(uiImage: catalog.icon(for: entry))
+                                    .resizable().scaledToFit()
+                                    .frame(width: 44, height: 44)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.name).foregroundStyle(.primary).lineLimit(1)
+                                    Text(entry.bundleID)
+                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                                if catalog.isSignedGuess(entry) {
+                                    Text("签名")
+                                        .font(.caption2)
+                                        .padding(.horizontal, 6).padding(.vertical, 2)
+                                        .background(Color.orange.opacity(0.2), in: Capsule())
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .id("\(entry.bundleID)-\(catalog.iconVersion)")
+                        .swipeActions {
+                            if entry.category == .custom {
+                                Button("删除", role: .destructive) {
+                                    catalog.deleteCustomApp(entry)
+                                }
+                            }
+                        }
+                    }
+                }
+                .listStyle(.plain)
+            }
+            .searchable(text: $search, prompt: "搜名称或 Bundle ID")
+            .navigationTitle("全部应用（\(catalog.entries.count)）")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Picker("筛选", selection: $filter) {
+                            ForEach(CatalogFilter.allCases) { item in
+                                Text(item.rawValue).tag(item)
+                            }
+                        }
+                        Divider()
+                        Button("自定义添加") { showCustomAdd = true }
+                        Button("重新识别") { Task { await catalog.refresh() } }
+                        Toggle("联网补全名称图标", isOn: $catalog.lookupEnabled)
+                    } label: {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                    }
+                }
+            }
+            .sheet(isPresented: $showCustomAdd) {
+                CustomAppAddView().environmentObject(catalog)
+            }
+            .sheet(item: $detail) { entry in
+                CatalogDetailView(entry: entry).environmentObject(catalog)
+            }
+        }
+    }
+}
+
+struct CatalogDetailView: View {
+    @EnvironmentObject var catalog: AppCatalog
+    @EnvironmentObject var state: AppState
+    @Environment(\.dismiss) var dismiss
+    var entry: CatalogEntry
+    @State private var nameText = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 14) {
+                        Image(uiImage: catalog.icon(for: entry))
+                            .resizable().scaledToFit()
+                            .frame(width: 64, height: 64)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        VStack(alignment: .leading) {
+                            Text(entry.name).font(.headline)
+                            Text(entry.bundleID).font(.caption).foregroundStyle(.secondary)
+                            Text("\(entry.category.rawValue) · \(entry.source)")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Section("改名（记住）") {
+                    TextField("名称", text: $nameText)
+                    Button("保存名称") {
+                        catalog.setNameOverride(nameText, for: entry.bundleID)
+                        state.showToast("名称已保存")
+                        dismiss()
+                    }
+                    .disabled(nameText.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                Section {
+                    Button("复制 Bundle ID") {
+                        UIPasteboard.general.string = entry.bundleID
+                        state.showToast("已复制 \(entry.bundleID)")
+                    }
+                    Button("测试打开") {
+                        let result = PrivateLaunch.open(bundleID: entry.bundleID,
+                                                        name: entry.name,
+                                                        urlScheme: entry.urlScheme)
+                        state.showToast(result.method)
+                    }
+                }
+            }
+            .navigationTitle("应用详情")
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear { nameText = entry.name }
+        }
+    }
+}
+
+struct DiagnosticsView: View {
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var catalog: AppCatalog
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("基本") {
+                    row("系统", "iOS \(UIDevice.current.systemVersion) / \(UIDevice.current.model)")
+                    row("主包名", Bundle.main.bundleIdentifier ?? "未知")
+                    row("版本", Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")
+                    row("保存的组件", "\(state.sets.count) 套")
+                }
+                Section("共享容器（App 与小组件传数据）") {
+                    Text(SharedStore.groupStatus().detail)
+                        .font(.footnote)
+                        .textSelection(.enabled)
+                }
+                Section("全部应用识别") {
+                    row("识别总数", "\(catalog.entries.count)")
+                    row("第三方", "\(catalog.count(of: .user))")
+                    row("系统", "\(catalog.count(of: .system))")
+                    row("我的应用", "\(catalog.count(of: .custom))")
+                    row("签名安装（推测）", "\(catalog.entries.filter { catalog.isSignedGuess($0) }.count)")
+                    row("联网补全", catalog.lookupEnabled ? "开" : "关")
+                }
+                Section("私有接口") {
+                    row("LSApplicationWorkspace 类", PrivateLaunch.workspaceClassExists() ? "存在" : "不存在")
+                    row("按 Bundle ID 打开方法", PrivateLaunch.openSelectorExists() ? "存在" : "不存在")
+                    row("CHSMutableWidgetDescriptor 类（本进程）",
+                        NSClassFromString("CHSMutableWidgetDescriptor") != nil ? "存在" : "本进程看不到（正常，它在小组件进程里）")
+                    let diag = SharedStore.loadDiag()
+                    row("小组件进程 descriptor 类",
+                        diag.descriptorClassFound.map { $0 ? "存在" : "不存在" } ?? "小组件还没运行过")
+                    row("真透明钩子",
+                        diag.descriptorHookInstalled.map { $0 ? "已安装" : "未安装" } ?? "小组件还没运行过")
+                    row("最近小组件 kind", diag.lastKindSeen ?? "无")
+                }
+                Section("小组件入口") {
+                    row("真透明", WidgetKindID.transparent)
+                    row("玻璃模糊", WidgetKindID.glass)
+                    row("彩色背景", WidgetKindID.color)
+                    Text("下方名称隐藏方法：扩展显示名与 configurationDisplayName 设为零宽字符，descriptor 显示名也尝试设为零宽字符。添加列表里靠说明文字区分三个入口。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Section("最近打开") {
+                    let diag = SharedStore.loadDiag()
+                    row("应用", diag.lastOpenName ?? "无")
+                    row("Bundle ID", diag.lastOpenBundleID ?? "无")
+                    row("方式", diag.lastOpenMethod ?? "无")
+                    row("结果", diag.lastOpenSuccess.map { $0 ? "成功" : "失败" } ?? "无")
+                    if let date = diag.lastOpenAt {
+                        row("时间", date.formatted(date: .numeric, time: .standard))
+                    }
+                }
+                Section("识别日志") {
+                    ForEach(Array(catalog.log.enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.caption).textSelection(.enabled)
+                    }
+                }
+                Section {
+                    Button("重新识别全部应用") {
+                        Task { await catalog.refresh() }
+                    }
+                    Button("复制诊断报告") {
+                        UIPasteboard.general.string = report()
+                        state.showToast("诊断报告已复制")
+                    }
+                }
+            }
+            .navigationTitle("诊断")
+        }
+    }
+
+    private func row(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .top) {
+            Text(title).foregroundStyle(.secondary)
+            Spacer()
+            Text(value).multilineTextAlignment(.trailing).textSelection(.enabled)
+        }
+        .font(.footnote)
+    }
+
+    private func report() -> String {
+        let diag = SharedStore.loadDiag()
+        return """
+        六豆组件盒诊断
+        iOS \(UIDevice.current.systemVersion) / \(UIDevice.current.model)
+        主包名 \(Bundle.main.bundleIdentifier ?? "?")
+        \(SharedStore.groupStatus().detail)
+        识别总数 \(catalog.entries.count)（第三方 \(catalog.count(of: .user))、系统 \(catalog.count(of: .system))、我的应用 \(catalog.count(of: .custom))）
+        LSApplicationWorkspace: \(PrivateLaunch.workspaceClassExists())，打开方法: \(PrivateLaunch.openSelectorExists())
+        descriptor 类(小组件进程): \(String(describing: diag.descriptorClassFound))，钩子: \(String(describing: diag.descriptorHookInstalled))，kind: \(diag.lastKindSeen ?? "无")
+        最近打开: \(diag.lastOpenName ?? "无") \(diag.lastOpenBundleID ?? "") \(diag.lastOpenMethod ?? "") 成功=\(String(describing: diag.lastOpenSuccess))
+        日志:
+        \(catalog.log.joined(separator: "\n"))
+        """
+    }
+}

@@ -1,0 +1,112 @@
+import Foundation
+import SwiftUI
+
+enum WidgetKindID {
+    static let transparent = "com.wgj.widgetbox.transparent"
+    static let glass = "com.wgj.widgetbox.glass"
+    static let color = "com.wgj.widgetbox.color"
+    static let all = [transparent, glass, color]
+}
+
+enum BackgroundMode: String, Codable, CaseIterable, Identifiable {
+    case transparent = "真透明"
+    case glass = "玻璃模糊"
+    case color = "彩色背景"
+    var id: String { rawValue }
+    var kind: String {
+        switch self {
+        case .transparent: return WidgetKindID.transparent
+        case .glass: return WidgetKindID.glass
+        case .color: return WidgetKindID.color
+        }
+    }
+}
+
+enum IconShapeKind: String, Codable, CaseIterable, Identifiable {
+    case none = "无形状"
+    case rounded = "方形"
+    case circle = "圆形"
+    case heart = "爱心"
+    case flower = "花瓣"
+    case clover = "四叶草"
+    case blob = "波浪"
+    case squircle = "圆角方"
+    var id: String { rawValue }
+}
+
+struct SlotItem: Codable, Identifiable, Hashable {
+    var id: String = UUID().uuidString
+    var bundleID: String = ""
+    var name: String = ""
+    /// PNG data (resized) so the widget needs no extra file access.
+    var iconData: Data?
+    var urlScheme: String = ""
+    var isCustom: Bool = false
+}
+
+struct WidgetSetConfig: Codable, Identifiable, Hashable {
+    var id: String = UUID().uuidString
+    var name: String = "我的组件"
+    /// Always 16 entries; nil = empty slot.
+    var slots: [SlotItem?] = Array(repeating: nil, count: 16)
+    var shape: IconShapeKind = .none
+    var shapeColorHex: String = "#FFFFFF"
+    var iconScale: Double = 0.82
+    var showNames: Bool = true
+    var nameColorHex: String = "#111111"
+    var nameFontSize: Double = 12
+    var nameBold: Bool = false
+    var gradientStartHex: String = "#A8D8F0"
+    var gradientEndHex: String = "#F6C6D8"
+    var solidColorHex: String = "#EAF2FB"
+    var useSolidColor: Bool = false
+    var backgroundImageData: Data?
+    var cornerRadius: Double = 28
+    var updatedAt: Date = Date()
+
+    var filledCount: Int { slots.compactMap { $0 }.count }
+
+    mutating func normalize() {
+        if slots.count < 16 { slots += Array(repeating: nil, count: 16 - slots.count) }
+        if slots.count > 16 { slots = Array(slots.prefix(16)) }
+    }
+
+    static func sample() -> WidgetSetConfig {
+        var config = WidgetSetConfig(name: "我的桌面")
+        let apps: [(String, String)] = [
+            ("com.apple.AppStore", "App Store"), ("com.apple.mobiletimer", "时钟"),
+            ("com.apple.mobilesafari", "Safari"), ("com.alipay.iphoneclient", "支付宝"),
+            ("com.tencent.mqq", "QQ"), ("com.tencent.xin", "微信"),
+            ("com.taobao.taobao4iphone", "淘宝"), ("com.sina.weibo", "微博"),
+            ("com.netease.cloudmusic", "网易云音乐"), ("com.qiyi.iphone", "爱奇艺"),
+            ("com.laiwang.DingTalk", "钉钉"), ("com.autonavi.amap", "高德地图"),
+            ("com.360buy.jdmobile", "京东"), ("com.tencent.tmgp.sgame", "王者荣耀"),
+            ("com.tencent.tmgp.pubgmhd", "和平精英"), ("com.xunmeng.pinduoduo", "拼多多")
+        ]
+        config.slots = apps.map { SlotItem(bundleID: $0.0, name: $0.1) }
+        return config
+    }
+}
+
+extension Color {
+    init(hex: String) {
+        var value = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.hasPrefix("#") { value.removeFirst() }
+        var rgb: UInt64 = 0
+        Scanner(string: value).scanHexInt64(&rgb)
+        if value.count == 6 {
+            self.init(red: Double((rgb >> 16) & 0xFF) / 255,
+                      green: Double((rgb >> 8) & 0xFF) / 255,
+                      blue: Double(rgb & 0xFF) / 255)
+        } else {
+            self.init(white: 0.9)
+        }
+    }
+
+    var hexString: String {
+        let ui = UIColor(self)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        ui.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "#%02X%02X%02X", Int(r * 255), Int(g * 255), Int(b * 255))
+    }
+}

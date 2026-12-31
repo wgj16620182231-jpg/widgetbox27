@@ -1,0 +1,133 @@
+import Foundation
+import Security
+
+/// Shared storage between the app and the widget extension.
+///
+/// Signing tools sometimes rewrite the App Group identifier. To survive
+/// that, the entitled groups are read back from our own entitlements
+/// (SecTask) and every candidate is tried, instead of trusting the
+/// hard-coded group id alone.
+enum SharedStore {
+    static let declaredGroup = "group.com.wgj.widgetbox"
+    private static let setsFile = "widget-sets.json"
+    private static let diagFile = "widget-diag.json"
+
+    static func entitledGroups() -> [String] {
+        typealias SecTaskCreateFromSelfFn = @convention(c) (CFAllocator?) -> Unmanaged<CFTypeRef>?
+        typealias SecTaskCopyValueFn = @convention(c) (CFTypeRef, CFString, UnsafeMutablePointer<Unmanaged<CFError>?>?) -> Unmanaged<CFTypeRef>?
+        guard let handle = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_NOW),
+              let createSym = dlsym(handle, "SecTaskCreateFromSelf"),
+              let copySym = dlsym(handle, "SecTaskCopyValueForEntitlement") else {
+            return []
+        }
+        let create = unsafeBitCast(createSym, to: SecTaskCreateFromSelfFn.self)
+        let copy = unsafeBitCast(copySym, to: SecTaskCopyValueFn.self)
+        guard let task = create(nil)?.takeRetainedValue() else { return [] }
+        let key = "com.apple.security.application-groups" as CFString
+        guard let value = copy(task, key, nil)?.takeRetainedValue() else { return [] }
+        if let groups = value as? [String] { return groups }
+        if let group = value as? String { return [group] }
+        return []
+    }
+
+    static func groupCandidates() -> [String] {
+        var seen = Set<String>()
+        return (entitledGroups() + [declaredGroup]).filter { seen.insert($0).inserted }
+    }
+
+    /// First group container that exists and is writable.
+    static func containerURL() -> URL? {
+        for group in groupCandidates() {
+            if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) {
+                return url
+            }
+        }
+        return nil
+    }
+
+    static func groupStatus() -> (reachable: Bool, detail: String) {
+        let entitled = entitledGroups()
+        var lines: [String] = []
+        lines.append("声明的 App Group: \(declaredGroup)")
+        lines.append("签名里实际的 App Group: \(entitled.isEmpty ? "读不到（可能被签名工具剥离）" : entitled.joined(separator: ", "))")
+        if let url = containerURL() {
+            let probe = url.appendingPathComponent(".write-probe")
+            do {
+                try Data("ok".utf8).write(to: probe, options: .atomic)
+                try? FileManager.default.removeItem(at: probe)
+                lines.append("共享容器可达且可写: \(url.path)")
+                return (true, lines.joined(separator: "\n"))
+            } catch {
+                lines.append("共享容器存在但写入失败: \(error.localizedDescription)")
+                return (false, lines.joined(separator: "\n"))
+            }
+        }
+        lines.append("共享容器不可达：小组件将读不到保存的组件。请确认签名时没有删除小组件扩展、没有剥离 App Group。")
+        return (false, lines.joined(separator: "\n"))
+    }
+
+    // MARK: - Widget sets
+
+    static func loadSets() -> [WidgetSetConfig] {
+        guard let url = containerURL()?.appendingPathComponent(setsFile),
+              let data = try? Data(contentsOf: url),
+              var sets = try? JSONDecoder().decode([WidgetSetConfig].self, from: data),
+              !sets.isEmpty else {
+            return []
+        }
+        for index in sets.indices { sets[index].normalize() }
+        return sets
+    }
+
+    @discardableResult
+    static func saveSets(_ sets: [WidgetSetConfig]) -> Bool {
+        guard let dir = containerURL() else { return false }
+        do {
+            let data = try JSONEncoder().encode(sets)
+            try data.write(to: dir.appendingPathComponent(setsFile), options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    static func set(withID id: String?) -> WidgetSetConfig? {
+        let sets = loadSets()
+        if let id, let match = sets.first(where: { $0.id == id }) { return match }
+        return sets.first
+    }
+
+    // MARK: - Diagnostics written by the widget extension / intents
+
+    struct DiagRecord: Codable {
+        var updatedAt: Date = Date()
+        var descriptorClassFound: Bool?
+        var descriptorHookInstalled: Bool?
+        var lastKindSeen: String?
+        var lastOpenBundleID: String?
+        var lastOpenName: String?
+        var lastOpenMethod: String?
+        var lastOpenSuccess: Bool?
+        var lastOpenAt: Date?
+        var note: String?
+    }
+
+    static func loadDiag() -> DiagRecord {
+        guard let url = containerURL()?.appendingPathComponent(diagFile),
+              let data = try? Data(contentsOf: url),
+              let record = try? JSONDecoder().decode(DiagRecord.self, from: data) else {
+            return DiagRecord()
+        }
+        return record
+    }
+
+    static func updateDiag(_ mutate: (inout DiagRecord) -> Void) {
+        guard let dir = containerURL() else { return }
+        var record = loadDiag()
+        mutate(&record)
+        record.updatedAt = Date()
+        if let data = try? JSONEncoder().encode(record) {
+            try? data.write(to: dir.appendingPathComponent(diagFile), options: .atomic)
+        }
+    }
+}

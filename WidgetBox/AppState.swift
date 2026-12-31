@@ -1,0 +1,65 @@
+import Foundation
+import WidgetKit
+
+@MainActor
+final class AppState: ObservableObject {
+    @Published var sets: [WidgetSetConfig] = []
+    @Published var saveFailed = false
+    @Published var toast: String?
+
+    init() {
+        sets = SharedStore.loadSets()
+        if sets.isEmpty {
+            sets = [.sample()]
+            persist()
+        }
+    }
+
+    func persist() {
+        saveFailed = !SharedStore.saveSets(sets)
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    func update(_ config: WidgetSetConfig) {
+        var config = config
+        config.normalize()
+        config.updatedAt = Date()
+        if let index = sets.firstIndex(where: { $0.id == config.id }) {
+            sets[index] = config
+        } else {
+            sets.append(config)
+        }
+        persist()
+    }
+
+    func addSet() -> WidgetSetConfig {
+        var config = WidgetSetConfig(name: "新组件 \(sets.count + 1)")
+        config.slots = Array(repeating: nil, count: 16)
+        sets.append(config)
+        persist()
+        return config
+    }
+
+    func duplicate(_ config: WidgetSetConfig) {
+        var copy = config
+        copy.id = UUID().uuidString
+        copy.name = config.name + " 副本"
+        copy.updatedAt = Date()
+        sets.append(copy)
+        persist()
+    }
+
+    func delete(_ config: WidgetSetConfig) {
+        sets.removeAll { $0.id == config.id }
+        if sets.isEmpty { sets = [.sample()] }
+        persist()
+    }
+
+    func showToast(_ message: String) {
+        toast = message
+        Task {
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            if toast == message { toast = nil }
+        }
+    }
+}
