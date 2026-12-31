@@ -204,9 +204,14 @@ extension WidgetSetConfig {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? "我的组件"
-        slots = try c.decodeIfPresent([SlotItem?].self, forKey: .slots)
-            ?? Array(repeating: nil, count: 16)
-        shape = try c.decodeIfPresent(IconShapeKind.self, forKey: .shape) ?? .none
+        // Per-slot tolerant decode: one damaged slot must not fail the
+        // whole set (and with it every saved set on the home screen).
+        slots = (try c.decodeIfPresent([FailableSlot].self, forKey: .slots))?
+            .map { $0.value } ?? Array(repeating: nil, count: 16)
+        // Unknown shape raw values (older/newer builds) degrade to none
+        // instead of throwing and nuking all sets.
+        shape = (try c.decodeIfPresent(String.self, forKey: .shape))
+            .flatMap(IconShapeKind.init(rawValue:)) ?? .none
         shapeColorHex = try c.decodeIfPresent(String.self, forKey: .shapeColorHex) ?? "#FFFFFF"
         iconScale = try c.decodeIfPresent(Double.self, forKey: .iconScale) ?? 0.62
         showNames = try c.decodeIfPresent(Bool.self, forKey: .showNames) ?? true
@@ -230,6 +235,35 @@ extension WidgetSetConfig {
             ?? ["house.fill", "play.rectangle.fill", "cart.fill", "wrench.and.screwdriver.fill"]
         iconCornerRadius = try c.decodeIfPresent(Double.self, forKey: .iconCornerRadius) ?? 10
         normalize()
+    }
+}
+
+/// Decodes a slot, yielding nil instead of throwing on bad data.
+struct FailableSlot: Decodable {
+    var value: SlotItem?
+    init(from decoder: Decoder) throws {
+        let single = try decoder.singleValueContainer()
+        if single.decodeNil() {
+            value = nil
+        } else {
+            value = try? single.decode(SlotItem.self)
+        }
+    }
+}
+
+/// Decodes a set, yielding nil instead of throwing on bad data, so one
+/// damaged set cannot take down every set (v1.1.1 placeholder regression:
+/// all-or-nothing decode -> empty sets -> entity query empty ->
+/// configuration invalid -> system placeholder, no Edit Widget).
+struct FailableSet: Decodable {
+    var value: WidgetSetConfig?
+    init(from decoder: Decoder) throws {
+        let single = try decoder.singleValueContainer()
+        if single.decodeNil() {
+            value = nil
+        } else {
+            value = try? single.decode(WidgetSetConfig.self)
+        }
     }
 }
 

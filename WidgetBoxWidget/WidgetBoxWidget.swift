@@ -12,7 +12,9 @@ struct LauncherProvider: AppIntentTimelineProvider {
     var mode: BackgroundMode
 
     func placeholder(in context: Context) -> LauncherEntry {
-        LauncherEntry(date: Date(), config: .sample(), mode: mode)
+        // Real most-recent set, not the sample: if the system ever has
+        // to show this entry it should look like the user's widget.
+        LauncherEntry(date: Date(), config: SharedStore.renderableSet(withID: nil), mode: mode)
     }
 
     func snapshot(for configuration: SelectSetIntent, in context: Context) async -> LauncherEntry {
@@ -45,10 +47,17 @@ struct LauncherProvider: AppIntentTimelineProvider {
             return Timeline(entries: [first],
                             policy: .after(Date().addingTimeInterval(3600)))
         }
-        return Timeline(entries: [first], policy: .never)
+        // Never .never: after an app update the system must be able to
+        // re-request a timeline, otherwise a stale/placeholder snapshot
+        // can stick on the home screen indefinitely.
+        return Timeline(entries: [first],
+                        policy: .after(Date().addingTimeInterval(900)))
     }
 
     private func entry(for configuration: SelectSetIntent) -> LauncherEntry {
+        // Always renderable, whatever the shared file contains.
+        let config = SharedStore.renderableSet(withID: configuration.set?.id)
+        // One cheap diagnostics write (container/groups are cached).
         SharedStore.updateDiag { record in
             record.descriptorClassFound = DescriptorHook.descriptorClassFound()
             record.descriptorHookInstalled = DescriptorHook.hookInstalled()
@@ -57,9 +66,6 @@ struct LauncherProvider: AppIntentTimelineProvider {
             record.descriptorLastError = DescriptorHook.lastError()
             record.lastKindSeen = DescriptorHook.lastKindSeen() ?? mode.kind
             record.clockEffectAvailable = ClockHand.effectAvailable()
-        }
-        let config = SharedStore.set(withID: configuration.set?.id) ?? .sample()
-        SharedStore.updateDiag { record in
             record.lastSetName = config.name
             record.lastSetStyle = config.style.rawValue
         }

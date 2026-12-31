@@ -44,22 +44,34 @@ struct WidgetSetEntity: AppEntity {
 }
 
 struct WidgetSetQuery: EntityQuery {
+    // Never return empty for a stored identifier and never throw: an
+    // unresolved configuration entity makes the system treat the
+    // widget as unconfigurable (redacted placeholder, no Edit Widget
+    // in the long-press menu). Unknown ids resolve to a fallback
+    // entity; the provider renders the most recent set for them.
     func entities(for identifiers: [WidgetSetEntity.ID]) async throws -> [WidgetSetEntity] {
         let sets = SharedStore.loadSets()
-        return identifiers.compactMap { id in
-            sets.first(where: { $0.id == id }).map { WidgetSetEntity(id: $0.id, name: "\($0.name) · \($0.style.rawValue)") }
+        return identifiers.map { id in
+            if let match = sets.first(where: { $0.id == id }) {
+                return WidgetSetEntity(id: match.id, name: "\(match.name) · \(match.style.rawValue)")
+            }
+            return WidgetSetEntity(id: id, name: "最近编辑的组件")
         }
     }
 
     func suggestedEntities() async throws -> [WidgetSetEntity] {
-        SharedStore.loadSets()
+        let sets = SharedStore.loadSets()
             .sorted(by: { $0.updatedAt > $1.updatedAt })
-            .map { WidgetSetEntity(id: $0.id, name: "\($0.name) · \($0.style.rawValue)") }
+        if sets.isEmpty {
+            let sample = WidgetSetConfig.sample()
+            return [WidgetSetEntity(id: sample.id, name: "\(sample.name) · \(sample.style.rawValue)")]
+        }
+        return sets.map { WidgetSetEntity(id: $0.id, name: "\($0.name) · \($0.style.rawValue)") }
     }
 
     func defaultResult() async -> WidgetSetEntity? {
-        SharedStore.mostRecentSet()
-            .map { WidgetSetEntity(id: $0.id, name: "\($0.name) · \($0.style.rawValue)") }
+        let set = SharedStore.mostRecentSet() ?? .sample()
+        return WidgetSetEntity(id: set.id, name: "\(set.name) · \(set.style.rawValue)")
     }
 }
 

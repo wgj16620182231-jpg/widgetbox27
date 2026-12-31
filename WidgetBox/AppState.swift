@@ -11,8 +11,16 @@ final class AppState: ObservableObject {
         sets = SharedStore.loadSets()
         if sets.isEmpty {
             sets = [.sample()]
-            persist()
+            // Only seed when no file exists. If a file exists but could
+            // not be decoded, overwriting it would erase every saved
+            // set; keep the file for recovery and show the sample.
+            if !SharedStore.setsFileExists() {
+                persist()
+            }
         }
+        // Self-heal after an app update: ask the system for fresh
+        // timelines so a placeholder snapshot cannot stick.
+        WidgetCenter.shared.reloadAllTimelines()
         // v1.0.1: default icon size now matches home-screen icons.
         // Migrate sets still on the v1.0.0 default (huge circles).
         if !UserDefaults.standard.bool(forKey: "iconScale.migrated.v101") {

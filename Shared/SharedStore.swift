@@ -35,15 +35,20 @@ enum SharedStore {
         return (entitledGroups() + [declaredGroup]).filter { seen.insert($0).inserted }
     }
 
-    /// First group container that exists and is writable.
-    static func containerURL() -> URL? {
+    // Cached: entitledGroups() dlopens Security and reads entitlements;
+    // the widget timeline path must stay cheap or the system gives up
+    // and leaves the redacted placeholder on the home screen.
+    private static let cachedContainerURL: URL? = {
         for group in groupCandidates() {
             if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) {
                 return url
             }
         }
         return nil
-    }
+    }()
+
+    /// First group container that exists and is writable.
+    static func containerURL() -> URL? { cachedContainerURL }
 
     static func groupStatus() -> (reachable: Bool, detail: String) {
         let entitled = entitledGroups()
@@ -68,15 +73,43 @@ enum SharedStore {
 
     // MARK: - Widget sets
 
+    /// True when a sets file exists on disk, even if it cannot be
+    /// decoded. The app must never seed-overwrite an existing file:
+    /// a decode failure would otherwise erase every saved set.
+    static func setsFileExists() -> Bool {
+        guard let url = containerURL()?.appendingPathComponent(setsFile) else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+
     static func loadSets() -> [WidgetSetConfig] {
         guard let url = containerURL()?.appendingPathComponent(setsFile),
-              let data = try? Data(contentsOf: url),
-              var sets = try? JSONDecoder().decode([WidgetSetConfig].self, from: data),
-              !sets.isEmpty else {
+              let data = try? Data(contentsOf: url) else {
             return []
         }
-        for index in sets.indices { sets[index].normalize() }
-        return sets
+        // Per-set tolerant decode: one damaged set (unknown style/shape
+        // raw value from another build, truncated slot, ...) must not
+        // fail the whole array. All-or-nothing decode returning [] made
+        // the entity query return nothing, invalidated the widget
+        // configuration, and left the system placeholder with no
+        // Edit Widget option (v1.1.1 regression).
+        if let decoded = try? JSONDecoder().decode([FailableSet].self, from: data) {
+            var sets = decoded.compactMap { $0.value }
+            for index in sets.indices { sets[index].normalize() }
+            if !sets.isEmpty { return sets }
+        }
+        // Last resort: salvage any single set object in the file.
+        if let single = try? JSONDecoder().decode(WidgetSetConfig.self, from: data) {
+            var set = single
+            set.normalize()
+            return [set]
+        }
+        return []
+    }
+
+    /// The set the widget should render right now; never nil, so the
+    /// provider always returns a renderable entry.
+    static func renderableSet(withID id: String?) -> WidgetSetConfig {
+        set(withID: id) ?? mostRecentSet() ?? .sample()
     }
 
     @discardableResult
