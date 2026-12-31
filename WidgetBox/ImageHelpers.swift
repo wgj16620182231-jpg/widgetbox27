@@ -16,10 +16,50 @@ enum ImageHelpers {
         return resized.pngData()
     }
 
-    /// Photo (center / background) data: JPEG at a widget-appropriate
-    /// size. A 900px PNG photo can be megabytes; multiplied across
-    /// sets in one JSON file it blows the widget extension's memory
-    /// budget when decoded, leaving the redacted placeholder.
+    /// Whether any pixel actually uses the alpha channel. An image
+    /// can carry an alpha channel yet be fully opaque (most PNG
+    /// photos); only real transparency must be preserved.
+    static func hasTransparency(_ image: UIImage) -> Bool {
+        guard let cgImage = image.cgImage else { return false }
+        switch cgImage.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast:
+            return false
+        default:
+            break
+        }
+        // Sample a small rendering and look for a non-opaque pixel.
+        let side = 64
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let context = CGContext(
+            data: &pixels, width: side, height: side,
+            bitsPerComponent: 8, bytesPerRow: side * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return true }
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
+        var index = 3
+        while index < pixels.count {
+            if pixels[index] < 250 { return true }
+            index += 4
+        }
+        return false
+    }
+
+    /// Photo (center / background) data at a widget-appropriate
+    /// size. Opaque photos become JPEG (a 900px PNG photo can be
+    /// megabytes; multiplied across sets in one JSON file it blows
+    /// the widget extension's memory budget when decoded, leaving
+    /// the redacted placeholder). Images with real transparency
+    /// stay PNG: JPEG has no alpha, so flattening a transparent
+    /// center image onto an opaque canvas turns its clear areas
+    /// black on the home screen.
+    static func photoData(_ image: UIImage, maxSide: CGFloat = 640) -> Data? {
+        if hasTransparency(image) {
+            return resizedPNGData(image, maxSide: maxSide)
+        }
+        return photoJPEGData(image, maxSide: maxSide)
+    }
+
     static func photoJPEGData(_ image: UIImage, maxSide: CGFloat = 640) -> Data? {
         let scale = min(1, maxSide / max(image.size.width, image.size.height))
         let size = CGSize(width: image.size.width * scale,
@@ -34,7 +74,9 @@ enum ImageHelpers {
     }
 
     /// Re-encode already-stored image data if it is oversized.
-    /// Icons keep PNG (transparent alpha); photos become JPEG.
+    /// Icons keep PNG (transparent alpha); photos go through
+    /// photoData, so a stored transparent center image slims to a
+    /// smaller PNG instead of being flattened to black JPEG.
     static func slimmedIconData(_ data: Data) -> Data {
         guard data.count > 60_000, let image = UIImage(data: data),
               let slim = resizedPNGData(image, maxSide: 192),
@@ -44,7 +86,7 @@ enum ImageHelpers {
 
     static func slimmedPhotoData(_ data: Data) -> Data {
         guard data.count > 150_000, let image = UIImage(data: data),
-              let slim = photoJPEGData(image),
+              let slim = photoData(image),
               slim.count < data.count else { return data }
         return slim
     }

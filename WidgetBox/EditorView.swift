@@ -73,7 +73,7 @@ struct EditorView: View {
             Task {
                 if let data = try? await item?.loadTransferable(type: Data.self),
                    let image = UIImage(data: data) {
-                    config.centerImageData = ImageHelpers.photoJPEGData(image)
+                    config.centerImageData = ImageHelpers.photoData(image)
                 }
             }
         }
@@ -103,7 +103,7 @@ struct EditorView: View {
             Task {
                 if let data = try? await item?.loadTransferable(type: Data.self),
                    let image = UIImage(data: data) {
-                    config.backgroundImageData = ImageHelpers.photoJPEGData(image)
+                    config.backgroundImageData = ImageHelpers.photoData(image)
                     config.useSolidColor = false
                 }
             }
@@ -566,7 +566,7 @@ struct EditorView: View {
     private func pickCenterImageFromFiles() {
         ImageFilePicker.present { image in
             if let image {
-                config.centerImageData = ImageHelpers.photoJPEGData(image)
+                config.centerImageData = ImageHelpers.photoData(image)
                 state.showToast("中间图片已换好")
             }
         }
