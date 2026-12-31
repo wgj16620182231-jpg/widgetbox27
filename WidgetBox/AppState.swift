@@ -13,6 +13,17 @@ final class AppState: ObservableObject {
             sets = [.sample()]
             persist()
         }
+        // v1.0.1: default icon size now matches home-screen icons.
+        // Migrate sets still on the v1.0.0 default (huge circles).
+        if !UserDefaults.standard.bool(forKey: "iconScale.migrated.v101") {
+            var changed = false
+            for index in sets.indices where sets[index].iconScale == 0.82 {
+                sets[index].iconScale = 0.62
+                changed = true
+            }
+            UserDefaults.standard.set(true, forKey: "iconScale.migrated.v101")
+            if changed { persist() }
+        }
     }
 
     func persist() {

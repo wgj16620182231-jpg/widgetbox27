@@ -36,6 +36,9 @@ final class AppCatalog: ObservableObject {
     @Published var isLookingUp = false
     @Published var lookupDone = 0
     @Published var lookupTotal = 0
+    /// Last network-level lookup failure, shown with a retry entry.
+    /// A network failure must never be cached as "not in store".
+    @Published var lastLookupError: String?
     @Published var lookupEnabled: Bool {
         didSet { UserDefaults.standard.set(lookupEnabled, forKey: "lookupEnabled") }
     }
@@ -76,6 +79,52 @@ final class AppCatalog: ObservableObject {
         "com.apple.tips": "提示", "com.apple.Home": "家庭"
     ]
 
+    /// Offline name fallback for common third-party apps, so the list
+    /// shows Chinese names even before/without store lookup.
+    static let knownAppNames: [String: String] = [
+        "com.tencent.xin": "微信", "com.alipay.iphoneclient": "支付宝",
+        "com.taobao.taobao4iphone": "淘宝", "com.tencent.mqq": "QQ",
+        "com.ss.iphone.ugc.Aweme": "抖音", "com.autonavi.amap": "高德地图",
+        "com.360buy.jdmobile": "京东", "com.xunmeng.pinduoduo": "拼多多",
+        "com.sina.weibo": "微博", "com.netease.cloudmusic": "网易云音乐",
+        "com.qiyi.iphone": "爱奇艺", "com.laiwang.DingTalk": "钉钉",
+        "com.tencent.tmgp.sgame": "王者荣耀", "com.tencent.tmgp.pubgmhd": "和平精英",
+        "com.atebits.Tweetie2": "X", "ph.telegra.Telegraph": "Telegram",
+        "com.google.ios.youtube": "YouTube", "com.burbn.instagram": "Instagram",
+        "com.openai.chat": "ChatGPT", "com.google.Gemini": "Gemini",
+        "com.deepseek.chat": "DeepSeek", "com.aliyun.ios.tongyi": "千问",
+        "com.tencent.yuanbao": "元宝", "com.bot.doubao": "豆包",
+        "com.moonshot.kimi": "Kimi", "com.anthropic.claude": "Muse",
+        "com.taobao.fleamarket": "闲鱼", "com.baidu.netdisk": "百度网盘",
+        "com.baidu.tieba": "百度贴吧", "com.baidu.BaiduMobile": "百度",
+        "com.boc.BOCMBCI": "中国银行", "com.bankabc.iphone": "中国农业银行",
+        "com.icbc.iphoneclient": "中国工商银行", "com.chinamworld.main": "中国建设银行",
+        "cmb.pb": "招商银行", "com.bankcomm.Bankcomm": "交通银行",
+        "com.unionpay.chsp": "云闪付", "com.xingin.discover": "小红书",
+        "tv.danmaku.bilianime": "哔哩哔哩", "com.zhihu.ios": "知乎",
+        "com.meituan.imeituan": "美团", "me.ele.ios.eleme": "饿了么",
+        "com.xiaojukeji.didi": "滴滴出行", "com.tencent.live4iphone": "腾讯视频",
+        "com.youku.YouKu": "优酷", "com.hunantv.imgo.activity": "芒果TV",
+        "com.jiangjia.gif": "快手", "cn.wps.moffice": "WPS Office",
+        "com.tencent.qqmusic": "QQ音乐",
+        "com.netease.mail": "网易邮箱", "com.ctrip.com": "携程旅行",
+        "com.Qunar.iphoneclient8": "去哪儿旅行", "com.sankuai.meituan.takeout": "美团外卖",
+        "com.dianping.dpscope": "大众点评", "com.jd.jrapp": "京东金融",
+        "com.taobao.idlefish": "闲鱼", "com.eg.android.AlipayGphone": "支付宝",
+        "com.ss.iphone.article.News": "今日头条", "com.netease.news": "网易新闻",
+        "com.tencent.news": "腾讯新闻", "com.sohu.iPhoneVideo": "搜狐视频",
+        "com.cctv.yangshipin.app.iphone": "央视频", "com.migu.miguvideo": "咪咕视频",
+        "com.lemon.lv": "剪映", "com.kwai.videoeditor": "快影",
+        "com.apple.mobilesafari": "Safari", "com.apple.AppStore": "App Store",
+        "com.moyo.widgets": "MoYo", "com.wgj.widgetbox": "六豆组件盒",
+        "com.wgj.appidlist": "包名与图标", "com.wgj.shellframe": "套壳工坊",
+        "com.wgj.scrollshot": "滚动长截图", "com.wgj.glassplus": "玻璃增强版"
+    ]
+
+    static func knownName(for bundleID: String) -> String? {
+        knownAppNames[bundleID] ?? knownAppleNames[bundleID]
+    }
+
     init() {
         lookupEnabled = UserDefaults.standard.object(forKey: "lookupEnabled") as? Bool ?? true
         loadPersisted()
@@ -92,6 +141,13 @@ final class AppCatalog: ObservableObject {
         nameOverrides = defaults.dictionary(forKey: overridesKey) as? [String: String] ?? [:]
         lookupNames = defaults.dictionary(forKey: lookupNamesKey) as? [String: String] ?? [:]
         notFoundIDs = Set(defaults.stringArray(forKey: notFoundKey) ?? [])
+        // v1.0.0 recorded network failures as "not in store", poisoning
+        // the cache (every store app got a 签名 badge). Clear it once.
+        if !defaults.bool(forKey: "lookupNotFound.reset.v101") {
+            notFoundIDs = []
+            defaults.removeObject(forKey: notFoundKey)
+            defaults.set(true, forKey: "lookupNotFound.reset.v101")
+        }
     }
 
     private func persist() {
@@ -162,7 +218,7 @@ final class AppCatalog: ObservableObject {
         }
         if let ownID = Bundle.main.bundleIdentifier, found[ownID] == nil {
             found[ownID] = CatalogEntry(name: "六豆组件盒", bundleID: ownID,
-                                        category: .user, version: "1.0.0", source: "本应用")
+                                        category: .user, version: "1.0.1", source: "本应用")
         }
         if found.count <= 2 {
             for (bundleID, name) in Self.commonApps where found[bundleID] == nil {
@@ -179,7 +235,7 @@ final class AppCatalog: ObservableObject {
             } else if Self.isPoorName(entry.name, bundleID: bundleID) {
                 if let cached = lookupNames[bundleID] {
                     entry.name = cached
-                } else if let known = Self.knownAppleNames[bundleID] {
+                } else if let known = Self.knownName(for: bundleID) {
                     entry.name = known
                 } else if let localized = PrivateAPIHelper.localizedName(forBundleID: bundleID),
                           !localized.isEmpty, localized != bundleID {
@@ -209,7 +265,7 @@ final class AppCatalog: ObservableObject {
         default: category = bundleID.hasPrefix("com.apple.") ? .system : .user
         }
         var name = dict["name"] ?? bundleID
-        if isPoorName(name, bundleID: bundleID), let known = knownAppleNames[bundleID] {
+        if isPoorName(name, bundleID: bundleID), let known = knownName(for: bundleID) {
             name = known
         }
         return CatalogEntry(name: name, bundleID: bundleID, category: category,
@@ -286,9 +342,9 @@ final class AppCatalog: ObservableObject {
             iconMemory[entry.bundleID] = image
             return image
         }
-        let placeholder = ImageHelpers.placeholderImage(name: entry.name, bundleID: entry.bundleID)
-        iconMemory[entry.bundleID] = placeholder
-        return placeholder
+        // Do not pin the placeholder in memory: a later lookup may fill
+        // in the real icon (appidlist learned this on device).
+        return ImageHelpers.placeholderImage(name: entry.name, bundleID: entry.bundleID)
     }
 
     func hasRealIcon(_ entry: CatalogEntry) -> Bool {
@@ -369,7 +425,22 @@ final class AppCatalog: ObservableObject {
                  isCustom: entry.category == .custom)
     }
 
-    // MARK: - App Store lookup (CN first, then US)
+    // MARK: - App Store lookup (locale region, then CN, then US)
+
+    /// Manual retry entry: clears the not-in-store cache and placeholder
+    /// icons, then runs lookup again. Used after a network failure.
+    func retryLookup() async {
+        notFoundIDs = []
+        iconMemory = iconMemory.filter { hasRealIconFile($0.key) }
+        persist()
+        iconVersion += 1
+        await lookupMissing()
+    }
+
+    private func hasRealIconFile(_ bundleID: String) -> Bool {
+        FileManager.default.fileExists(atPath: iconFile(bundleID, custom: true).path)
+            || FileManager.default.fileExists(atPath: iconFile(bundleID, custom: false).path)
+    }
 
     func lookupMissing() async {
         guard lookupEnabled, !isLookingUp else { return }
@@ -389,12 +460,14 @@ final class AppCatalog: ObservableObject {
 
         var remaining = missing
         var resolved = Set<String>()
-        for region in ["CN", "US"] {
+        var networkFailed = false
+        for region in Self.lookupRegions() {
             if remaining.isEmpty { break }
             var stillMissing: [String] = []
             for batchStart in stride(from: 0, to: remaining.count, by: 50) {
                 let batch = Array(remaining[batchStart..<min(batchStart + 50, remaining.count)])
                 let result = await lookupBatch(batch, region: region)
+                if result.networkFailed { networkFailed = true }
                 for (bundleID, name) in result.names {
                     if lookupNames[bundleID] == nil { lookupNames[bundleID] = name }
                     if let index = entries.firstIndex(where: { $0.bundleID == bundleID }),
@@ -416,17 +489,50 @@ final class AppCatalog: ObservableObject {
                 try? await Task.sleep(nanoseconds: 400_000_000)
             }
             remaining = stillMissing
+            // Offline: further regions will fail the same way; stop and
+            // let the user retry instead of burning time.
+            if networkFailed && resolved.isEmpty { break }
         }
-        notFoundIDs.formUnion(remaining)
-        notFoundIDs.subtract(resolved)
+        if networkFailed && resolved.isEmpty {
+            // Never cache a network failure as "not in store".
+            lastLookupError = "补全失败：网络不通（商店接口连不上）。请确认手机能上网，并到 设置 → 蜂窝网络/Wi-Fi 里允许「六豆组件盒」联网，然后点重新补全。"
+            log.append("商店补全因网络失败中止，没有把失败记成查不到；联网后点重新补全即可")
+        } else {
+            lastLookupError = nil
+            notFoundIDs.formUnion(remaining)
+            notFoundIDs.subtract(resolved)
+            log.append("商店补全完成：查到 \(resolved.count) 个，没查到 \(remaining.count) 个（签名/下架应用正常，会归入签名安装筛选）")
+        }
         persist()
         sortEntries()
         iconVersion += 1
-        log.append("商店补全完成：查到 \(resolved.count) 个，没查到 \(remaining.count) 个（签名/下架应用正常，会归入签名安装筛选）")
     }
 
+    private static func lookupRegions() -> [String] {
+        var regions: [String] = []
+        if let region = Locale.current.region?.identifier, !region.isEmpty {
+            regions.append(region)
+        }
+        for fallback in ["CN", "US"] where !regions.contains(fallback) {
+            regions.append(fallback)
+        }
+        return regions
+    }
+
+    /// Same session shape that worked in 包名与图标 v1.1 on this device:
+    /// ephemeral, bounded timeouts, waits for connectivity.
+    private static let lookupSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 45
+        config.httpMaximumConnectionsPerHost = 6
+        config.waitsForConnectivity = true
+        config.allowsCellularAccess = true
+        return URLSession(configuration: config)
+    }()
+
     private func lookupBatch(_ bundleIDs: [String], region: String)
-        async -> (names: [String: String], artwork: [String: String]) {
+        async -> (names: [String: String], artwork: [String: String], networkFailed: Bool) {
         var names: [String: String] = [:]
         var artwork: [String: String] = [:]
         var components = URLComponents(string: "https://itunes.apple.com/lookup")!
@@ -434,17 +540,17 @@ final class AppCatalog: ObservableObject {
             URLQueryItem(name: "bundleId", value: bundleIDs.joined(separator: ",")),
             URLQueryItem(name: "country", value: region)
         ]
-        guard let url = components.url else { return (names, artwork) }
+        guard let url = components.url else { return (names, artwork, false) }
         do {
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 15
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await Self.lookupSession.data(from: url)
             if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-                return (names, artwork)
+                log.append("商店补全 HTTP \(http.statusCode)（\(region)）")
+                return (names, artwork, http.statusCode >= 500)
             }
             guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let results = json["results"] as? [[String: Any]] else {
-                return (names, artwork)
+                log.append("商店补全返回无法解析（\(region)）")
+                return (names, artwork, false)
             }
             for item in results {
                 guard let bundleID = item["bundleId"] as? String,
@@ -458,8 +564,9 @@ final class AppCatalog: ObservableObject {
             }
         } catch {
             log.append("商店补全请求失败（\(region)）: \(error.localizedDescription)")
+            return (names, artwork, true)
         }
-        return (names, artwork)
+        return (names, artwork, false)
     }
 
     private func downloadArtwork(_ urlString: String, bundleID: String) async -> Bool {
@@ -474,9 +581,7 @@ final class AppCatalog: ObservableObject {
         for candidate in candidates {
             guard let url = URL(string: candidate) else { continue }
             do {
-                var request = URLRequest(url: url)
-                request.timeoutInterval = 15
-                let (data, response) = try await URLSession.shared.data(for: request)
+                let (data, response) = try await Self.lookupSession.data(from: url)
                 if let http = response as? HTTPURLResponse, http.statusCode != 200 { continue }
                 guard let image = UIImage(data: data), image.size.width >= 100,
                       let png = ImageHelpers.resizedPNGData(image, maxSide: 512) else { continue }
@@ -487,5 +592,22 @@ final class AppCatalog: ObservableObject {
             }
         }
         return false
+    }
+
+    /// Refresh a saved slot's name/icon from the catalog after lookup
+    /// fills them in. Hand-uploaded slot icons are never overwritten.
+    func refreshedSlot(_ slot: SlotItem) -> SlotItem {
+        guard let entry = entries.first(where: { $0.bundleID == slot.bundleID }) else {
+            return slot
+        }
+        var slot = slot
+        if Self.isPoorName(slot.name, bundleID: slot.bundleID),
+           !Self.isPoorName(entry.name, bundleID: entry.bundleID) {
+            slot.name = entry.name
+        }
+        if !slot.customIcon, hasRealIcon(entry) {
+            slot.iconData = ImageHelpers.resizedPNGData(icon(for: entry))
+        }
+        return slot
     }
 }

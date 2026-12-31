@@ -113,7 +113,7 @@ struct LibraryView: View {
     private var addToHomeScreenHelp: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("怎么放到桌面").font(.headline)
-            Text("1. 长按桌面空白处 → 编辑 → 添加小组件 → 搜「六豆组件盒」。\n2. 三个入口长得一样，靠说明区分：真透明、玻璃模糊、彩色背景，选大号添加。\n3. 添加后下方不会显示小组件名称，只有图标和 App 名字。\n4. 长按小组件 → 编辑小组件 → 选择要显示的那一套。")
+            Text("1. 长按桌面空白处 → 编辑 → 添加小组件。我们的 App 名字是空白的（为了桌面无名），在列表里认彩色格子图标，名字处是空的那个就是。\n2. 三个入口靠说明区分：真透明、玻璃模糊、彩色背景，选大号添加。\n3. 添加后小组件下方不会显示名称，只有图标和 App 名字；桌面上 App 图标下面也是空白。\n4. 长按小组件 → 编辑小组件 → 选择要显示的那一套。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -145,6 +145,19 @@ struct CatalogView: View {
                     .padding(.horizontal)
                     .padding(.vertical, 6)
                     .background(Color.accentColor.opacity(0.12))
+                }
+                if let lookupError = catalog.lastLookupError {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "wifi.exclamationmark")
+                            .foregroundStyle(.orange)
+                        Text(lookupError).font(.footnote)
+                        Spacer()
+                        Button("重新补全") { Task { await catalog.retryLookup() } }
+                            .font(.footnote.bold())
+                    }
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                    .background(Color.orange.opacity(0.12))
                 }
                 List {
                     ForEach(catalog.filtered(filter, search: search)) { entry in
@@ -195,6 +208,7 @@ struct CatalogView: View {
                         Divider()
                         Button("自定义添加") { showCustomAdd = true }
                         Button("重新识别") { Task { await catalog.refresh() } }
+                        Button("重新补全名称图标") { Task { await catalog.retryLookup() } }
                         Toggle("联网补全名称图标", isOn: $catalog.lookupEnabled)
                     } label: {
                         Image(systemName: "line.3.horizontal.decrease.circle")
@@ -289,6 +303,9 @@ struct DiagnosticsView: View {
                     row("我的应用", "\(catalog.count(of: .custom))")
                     row("签名安装（推测）", "\(catalog.entries.filter { catalog.isSignedGuess($0) }.count)")
                     row("联网补全", catalog.lookupEnabled ? "开" : "关")
+                    if let lookupError = catalog.lastLookupError {
+                        Text(lookupError).font(.footnote).foregroundStyle(.orange)
+                    }
                 }
                 Section("私有接口") {
                     row("LSApplicationWorkspace 类", PrivateLaunch.workspaceClassExists() ? "存在" : "不存在")
@@ -298,15 +315,22 @@ struct DiagnosticsView: View {
                     let diag = SharedStore.loadDiag()
                     row("小组件进程 descriptor 类",
                         diag.descriptorClassFound.map { $0 ? "存在" : "不存在" } ?? "小组件还没运行过")
-                    row("真透明钩子",
+                    row("真透明钩子（拦截 descriptor 返回）",
                         diag.descriptorHookInstalled.map { $0 ? "已安装" : "未安装" } ?? "小组件还没运行过")
+                    row("XPC 导出对象类",
+                        diag.exportedObjectClassFound.map { $0 ? "存在" : "不存在" } ?? "小组件还没运行过")
+                    row("descriptor 已改写次数",
+                        diag.descriptorTransformCount.map { "\($0) 次" } ?? "小组件还没运行过")
+                    if let descriptorError = diag.descriptorLastError {
+                        row("descriptor 改写错误", descriptorError)
+                    }
                     row("最近小组件 kind", diag.lastKindSeen ?? "无")
                 }
                 Section("小组件入口") {
                     row("真透明", WidgetKindID.transparent)
                     row("玻璃模糊", WidgetKindID.glass)
                     row("彩色背景", WidgetKindID.color)
-                    Text("下方名称隐藏方法：扩展显示名与 configurationDisplayName 设为零宽字符，descriptor 显示名也尝试设为零宽字符。添加列表里靠说明文字区分三个入口。")
+                    Text("下方名称隐藏方法：主 App、扩展与 configurationDisplayName 都设为空白字符（U+2800），descriptor 显示名也改为空白。桌面图标与小组件下方都不显示名字，添加列表里认彩色格子图标、靠说明文字区分三个入口。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -328,6 +352,9 @@ struct DiagnosticsView: View {
                 Section {
                     Button("重新识别全部应用") {
                         Task { await catalog.refresh() }
+                    }
+                    Button("重新补全名称和图标") {
+                        Task { await catalog.retryLookup() }
                     }
                     Button("复制诊断报告") {
                         UIPasteboard.general.string = report()
@@ -357,7 +384,8 @@ struct DiagnosticsView: View {
         \(SharedStore.groupStatus().detail)
         识别总数 \(catalog.entries.count)（第三方 \(catalog.count(of: .user))、系统 \(catalog.count(of: .system))、我的应用 \(catalog.count(of: .custom))）
         LSApplicationWorkspace: \(PrivateLaunch.workspaceClassExists())，打开方法: \(PrivateLaunch.openSelectorExists())
-        descriptor 类(小组件进程): \(String(describing: diag.descriptorClassFound))，钩子: \(String(describing: diag.descriptorHookInstalled))，kind: \(diag.lastKindSeen ?? "无")
+        descriptor 类(小组件进程): \(String(describing: diag.descriptorClassFound))，钩子: \(String(describing: diag.descriptorHookInstalled))，XPC类: \(String(describing: diag.exportedObjectClassFound))，改写次数: \(String(describing: diag.descriptorTransformCount))，改写错误: \(diag.descriptorLastError ?? "无")，kind: \(diag.lastKindSeen ?? "无")
+        补全错误: \(catalog.lastLookupError ?? "无")
         最近打开: \(diag.lastOpenName ?? "无") \(diag.lastOpenBundleID ?? "") \(diag.lastOpenMethod ?? "") 成功=\(String(describing: diag.lastOpenSuccess))
         日志:
         \(catalog.log.joined(separator: "\n"))

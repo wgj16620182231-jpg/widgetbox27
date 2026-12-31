@@ -26,6 +26,9 @@ struct LauncherProvider: AppIntentTimelineProvider {
         SharedStore.updateDiag { record in
             record.descriptorClassFound = DescriptorHook.descriptorClassFound()
             record.descriptorHookInstalled = DescriptorHook.hookInstalled()
+            record.exportedObjectClassFound = DescriptorHook.exportedObjectClassFound()
+            record.descriptorTransformCount = DescriptorHook.transformCount()
+            record.descriptorLastError = DescriptorHook.lastError()
             record.lastKindSeen = DescriptorHook.lastKindSeen() ?? mode.kind
         }
         let config = SharedStore.set(withID: configuration.set?.id) ?? .sample()
@@ -56,10 +59,12 @@ struct LauncherWidgetView: View {
     }
 }
 
-// The configuration display name is a zero-width space on purpose: the
-// system prints it under the widget on the home screen, and the user
-// wants no label there. The gallery still distinguishes the three kinds
-// through their descriptions.
+// The configuration display name is a braille blank (U+2800) on purpose:
+// the system prints it under the widget on the home screen, and the user
+// wants no label there. A zero-width space was trimmed/ignored in v1.0.0
+// and the system fell back to the host app name, so the host app display
+// name is blank too. The gallery distinguishes the three kinds through
+// their descriptions.
 struct TransparentLauncherWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: WidgetKindID.transparent,
@@ -67,10 +72,11 @@ struct TransparentLauncherWidget: Widget {
                                provider: LauncherProvider(mode: .transparent)) { entry in
             LauncherWidgetView(entry: entry)
         }
-        .configurationDisplayName("\u{200B}")
+        .configurationDisplayName("\u{2800}")
         .description("六豆组件盒 · 真透明 4×4 图标组件。添加后下方不显示名称，长按可选择保存的组件。")
         .supportedFamilies([.systemLarge, .systemExtraLargePortrait])
         .contentMarginsDisabled()
+        .containerBackgroundRemovable(true)
     }
 }
 
@@ -81,10 +87,11 @@ struct GlassLauncherWidget: Widget {
                                provider: LauncherProvider(mode: .glass)) { entry in
             LauncherWidgetView(entry: entry)
         }
-        .configurationDisplayName("\u{200B}")
+        .configurationDisplayName("\u{2800}")
         .description("六豆组件盒 · 玻璃模糊 4×4 图标组件。添加后下方不显示名称，长按可选择保存的组件。")
         .supportedFamilies([.systemLarge, .systemExtraLargePortrait])
         .contentMarginsDisabled()
+        .containerBackgroundRemovable(true)
     }
 }
 
@@ -95,10 +102,11 @@ struct ColorLauncherWidget: Widget {
                                provider: LauncherProvider(mode: .color)) { entry in
             LauncherWidgetView(entry: entry)
         }
-        .configurationDisplayName("\u{200B}")
+        .configurationDisplayName("\u{2800}")
         .description("六豆组件盒 · 彩色背景 4×4 图标组件。添加后下方不显示名称，长按可选择保存的组件。")
         .supportedFamilies([.systemLarge, .systemExtraLargePortrait])
         .contentMarginsDisabled()
+        .containerBackgroundRemovable(false)
     }
 }
 

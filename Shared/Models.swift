@@ -42,6 +42,36 @@ struct SlotItem: Codable, Identifiable, Hashable {
     var iconData: Data?
     var urlScheme: String = ""
     var isCustom: Bool = false
+    /// true when the user uploaded this slot's icon image by hand;
+    /// catalog refresh must not overwrite it.
+    var customIcon: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case id, bundleID, name, iconData, urlScheme, isCustom, customIcon
+    }
+
+    init(id: String = UUID().uuidString, bundleID: String = "", name: String = "",
+         iconData: Data? = nil, urlScheme: String = "", isCustom: Bool = false,
+         customIcon: Bool = false) {
+        self.id = id
+        self.bundleID = bundleID
+        self.name = name
+        self.iconData = iconData
+        self.urlScheme = urlScheme
+        self.isCustom = isCustom
+        self.customIcon = customIcon
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        bundleID = try c.decodeIfPresent(String.self, forKey: .bundleID) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        iconData = try c.decodeIfPresent(Data.self, forKey: .iconData)
+        urlScheme = try c.decodeIfPresent(String.self, forKey: .urlScheme) ?? ""
+        isCustom = try c.decodeIfPresent(Bool.self, forKey: .isCustom) ?? false
+        customIcon = try c.decodeIfPresent(Bool.self, forKey: .customIcon) ?? false
+    }
 }
 
 struct WidgetSetConfig: Codable, Identifiable, Hashable {
@@ -51,7 +81,7 @@ struct WidgetSetConfig: Codable, Identifiable, Hashable {
     var slots: [SlotItem?] = Array(repeating: nil, count: 16)
     var shape: IconShapeKind = .none
     var shapeColorHex: String = "#FFFFFF"
-    var iconScale: Double = 0.82
+    var iconScale: Double = 0.62
     var showNames: Bool = true
     var nameColorHex: String = "#111111"
     var nameFontSize: Double = 12

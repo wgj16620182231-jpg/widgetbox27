@@ -30,6 +30,19 @@ struct AppPickerView: View {
                     .padding(.vertical, 6)
                     .background(Color.accentColor.opacity(0.12))
                 }
+                if let lookupError = catalog.lastLookupError {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "wifi.exclamationmark")
+                            .foregroundStyle(.orange)
+                        Text(lookupError).font(.footnote)
+                        Spacer()
+                        Button("重新补全") { Task { await catalog.retryLookup() } }
+                            .font(.footnote.bold())
+                    }
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                    .background(Color.orange.opacity(0.12))
+                }
                 List {
                     ForEach(catalog.filtered(filter, search: search)) { entry in
                         row(entry)

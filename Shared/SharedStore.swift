@@ -103,6 +103,9 @@ enum SharedStore {
         var updatedAt: Date = Date()
         var descriptorClassFound: Bool?
         var descriptorHookInstalled: Bool?
+        var exportedObjectClassFound: Bool?
+        var descriptorTransformCount: Int?
+        var descriptorLastError: String?
         var lastKindSeen: String?
         var lastOpenBundleID: String?
         var lastOpenName: String?

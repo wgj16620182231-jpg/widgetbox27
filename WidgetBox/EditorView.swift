@@ -35,6 +35,8 @@ struct EditorView: View {
         .onChange(of: config) { _, newValue in
             state.update(newValue)
         }
+        .onAppear { refreshSlotsFromCatalog() }
+        .onChange(of: catalog.iconVersion) { _, _ in refreshSlotsFromCatalog() }
         .sheet(isPresented: $showMultiPicker) {
             AppPickerView(multiSelect: true, maxCount: 16) { entries in
                 config.slots = Array(repeating: nil, count: 16)
@@ -66,6 +68,21 @@ struct EditorView: View {
                 }
             }
         }
+    }
+
+    /// After store lookup fills names/icons in, update saved slots that
+    /// still carry a bundle-ID name or a letter placeholder.
+    private func refreshSlotsFromCatalog() {
+        var changed = false
+        for index in config.slots.indices {
+            guard let slot = config.slots[index] else { continue }
+            let refreshed = catalog.refreshedSlot(slot)
+            if refreshed != slot {
+                config.slots[index] = refreshed
+                changed = true
+            }
+        }
+        _ = changed
     }
 
     private var preview: some View {
@@ -282,6 +299,7 @@ struct EditorView: View {
                             if let entry = catalog.entries.first(where: { $0.bundleID == slot.bundleID }) {
                                 config.slots[index]?.iconData =
                                     ImageHelpers.resizedPNGData(catalog.icon(for: entry))
+                                config.slots[index]?.customIcon = false
                             }
                         }
                     }
@@ -309,6 +327,7 @@ struct EditorView: View {
                     if let data = try? await item?.loadTransferable(type: Data.self),
                        let image = UIImage(data: data) {
                         config.slots[index]?.iconData = ImageHelpers.resizedPNGData(image, maxSide: 512)
+                        config.slots[index]?.customIcon = true
                     }
                 }
             }
