@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 
 struct EditorView: View {
     @EnvironmentObject var state: AppState
@@ -11,6 +12,7 @@ struct EditorView: View {
     @State private var editSlotIndex: Int?
     @State private var backgroundPhoto: PhotosPickerItem?
     @State private var slotPhoto: PhotosPickerItem?
+    @State private var showSlotFileImporter = false
 
     var body: some View {
         ScrollView {
@@ -167,7 +169,7 @@ struct EditorView: View {
             colorRow(title: "形状底色", hex: $config.shapeColorHex)
             HStack {
                 Text("图标大小")
-                Slider(value: $config.iconScale, in: 0.5...1.0)
+                Slider(value: $config.iconScale, in: 0.4...0.8)
                 Text("\(Int(config.iconScale * 100))%").monospacedDigit()
             }
             Toggle("显示 App 名字", isOn: $config.showNames)
@@ -291,17 +293,26 @@ struct EditorView: View {
                             get: { config.slots[index]?.name ?? "" },
                             set: { config.slots[index]?.name = $0 }))
                     }
-                    Section("换图标图") {
+                    Section("换图标") {
                         PhotosPicker(selection: $slotPhoto, matching: .images) {
-                            Label("上传图片（透明 PNG 原样保留）", systemImage: "photo")
+                            Label("换图标（相册）", systemImage: "photo")
                         }
-                        Button("恢复应用原图标") {
+                        Button {
+                            showSlotFileImporter = true
+                        } label: {
+                            Label("换图标（文件）", systemImage: "folder")
+                        }
+                        Button("恢复原图标") {
+                            catalog.removeCustomIcon(for: slot.bundleID)
                             if let entry = catalog.entries.first(where: { $0.bundleID == slot.bundleID }) {
                                 config.slots[index]?.iconData =
                                     ImageHelpers.resizedPNGData(catalog.icon(for: entry))
-                                config.slots[index]?.customIcon = false
                             }
+                            config.slots[index]?.customIcon = false
                         }
+                        Text("透明 PNG 原样保留，不加底、不裁圆；换好的图标会记住，下次勾选这个 App 自动用。透明图标建议把图标形状选「无形状」。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                     Section {
                         Button("测试打开这个 App") {
@@ -326,11 +337,30 @@ struct EditorView: View {
                 Task {
                     if let data = try? await item?.loadTransferable(type: Data.self),
                        let image = UIImage(data: data) {
-                        config.slots[index]?.iconData = ImageHelpers.resizedPNGData(image, maxSide: 512)
-                        config.slots[index]?.customIcon = true
+                        applySlotIcon(image, index: index)
                     }
                 }
             }
+            .fileImporter(isPresented: $showSlotFileImporter,
+                          allowedContentTypes: [.png, .image]) { result in
+                guard case .success(let url) = result else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url),
+                   let image = UIImage(data: data) {
+                    applySlotIcon(image, index: index)
+                }
+            }
+        }
+    }
+
+    /// Replace one slot's icon and remember it for that app, so the
+    /// catalog list and future picks use the same (transparent) icon.
+    private func applySlotIcon(_ image: UIImage, index: Int) {
+        config.slots[index]?.iconData = ImageHelpers.resizedPNGData(image, maxSide: 512)
+        config.slots[index]?.customIcon = true
+        if let bundleID = config.slots[index]?.bundleID, !bundleID.isEmpty {
+            catalog.setCustomIcon(image, for: bundleID)
         }
     }
 }

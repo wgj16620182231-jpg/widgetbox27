@@ -1,4 +1,6 @@
 import SwiftUI
+import PhotosUI
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject var state: AppState
@@ -231,6 +233,8 @@ struct CatalogDetailView: View {
     @Environment(\.dismiss) var dismiss
     var entry: CatalogEntry
     @State private var nameText = ""
+    @State private var iconPhoto: PhotosPickerItem?
+    @State private var showIconFileImporter = false
 
     var body: some View {
         NavigationStack {
@@ -241,6 +245,7 @@ struct CatalogDetailView: View {
                             .resizable().scaledToFit()
                             .frame(width: 64, height: 64)
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .id(catalog.iconVersion)
                         VStack(alignment: .leading) {
                             Text(entry.name).font(.headline)
                             Text(entry.bundleID).font(.caption).foregroundStyle(.secondary)
@@ -248,6 +253,25 @@ struct CatalogDetailView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
+                }
+                Section("换图标（记住）") {
+                    PhotosPicker(selection: $iconPhoto, matching: .images) {
+                        Label("换图标（相册）", systemImage: "photo")
+                    }
+                    Button {
+                        showIconFileImporter = true
+                    } label: {
+                        Label("换图标（文件）", systemImage: "folder")
+                    }
+                    if catalog.hasCustomIcon(entry.bundleID) {
+                        Button("恢复原图标") {
+                            catalog.removeCustomIcon(for: entry.bundleID)
+                            state.showToast("已恢复原图标")
+                        }
+                    }
+                    Text("透明 PNG 原样保留，不加底、不裁圆；换好后记住，下次勾选这个 App 自动用这个图标。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
                 Section("改名（记住）") {
                     TextField("名称", text: $nameText)
@@ -274,6 +298,26 @@ struct CatalogDetailView: View {
             .navigationTitle("应用详情")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear { nameText = entry.name }
+            .onChange(of: iconPhoto) { _, item in
+                Task {
+                    if let data = try? await item?.loadTransferable(type: Data.self),
+                       let image = UIImage(data: data) {
+                        catalog.setCustomIcon(image, for: entry.bundleID)
+                        state.showToast("图标已换好并记住")
+                    }
+                }
+            }
+            .fileImporter(isPresented: $showIconFileImporter,
+                          allowedContentTypes: [.png, .image]) { result in
+                guard case .success(let url) = result else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url),
+                   let image = UIImage(data: data) {
+                    catalog.setCustomIcon(image, for: entry.bundleID)
+                    state.showToast("图标已换好并记住")
+                }
+            }
         }
     }
 }

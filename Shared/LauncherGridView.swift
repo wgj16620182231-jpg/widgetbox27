@@ -18,7 +18,6 @@ struct LauncherGridView: View {
             ZStack {
                 background
                 grid(size: geo.size)
-                    .padding(geo.size.width * 0.045)
             }
         }
     }
@@ -53,37 +52,80 @@ struct LauncherGridView: View {
         }
     }
 
-    private func grid(size: CGSize) -> some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: size.width * 0.02), count: 4)
-        return LazyVGrid(columns: columns, spacing: size.height * 0.015) {
-            ForEach(0..<16, id: \.self) { index in
-                cell(index: index, cellWidth: size.width / 4.4)
-            }
+    /// Fixed 4x4 geometry (v1.0.2): every cell gets a fixed frame derived
+    /// only from the widget size. Icon scale only changes the icon inside
+    /// its fixed box (centered, so its center never moves), and hiding
+    /// names keeps the name area's height reserved. The whole grid can
+    /// therefore never shrink inward or shift up when styles change.
+    private struct GridMetrics {
+        var padding: CGFloat
+        var spacingX: CGFloat
+        var spacingY: CGFloat
+        var cellWidth: CGFloat
+        var cellHeight: CGFloat
+        var iconBoxHeight: CGFloat
+        var nameHeight: CGFloat
+
+        init(size: CGSize) {
+            padding = size.width * 0.03
+            spacingX = size.width * 0.02
+            spacingY = size.height * 0.01
+            cellWidth = (size.width - padding * 2 - spacingX * 3) / 4
+            cellHeight = (size.height - padding * 2 - spacingY * 3) / 4
+            nameHeight = max(18, min(cellHeight * 0.26, 24))
+            iconBoxHeight = min(cellHeight - nameHeight - 3, cellWidth * 0.9)
+        }
+
+        /// Center of the icon in cell (row, col); depends only on the
+        /// widget size, never on iconScale or showNames.
+        func iconCenter(row: Int, col: Int) -> CGPoint {
+            CGPoint(x: padding + CGFloat(col) * (cellWidth + spacingX) + cellWidth / 2,
+                    y: padding + CGFloat(row) * (cellHeight + spacingY)
+                        + (cellHeight - iconBoxHeight - 3 - nameHeight) / 2
+                        + iconBoxHeight / 2)
         }
     }
 
+    private func grid(size: CGSize) -> some View {
+        let metrics = GridMetrics(size: size)
+        return VStack(spacing: metrics.spacingY) {
+            ForEach(0..<4, id: \.self) { row in
+                HStack(spacing: metrics.spacingX) {
+                    ForEach(0..<4, id: \.self) { col in
+                        cell(index: row * 4 + col, metrics: metrics)
+                    }
+                }
+            }
+        }
+        .padding(metrics.padding)
+        .frame(width: size.width, height: size.height)
+    }
+
     @ViewBuilder
-    private func cell(index: Int, cellWidth: CGFloat) -> some View {
+    private func cell(index: Int, metrics: GridMetrics) -> some View {
         let slot = index < config.slots.count ? config.slots[index] : nil
         if interactive, let slot {
             Button(intent: OpenAppIntent(bundleID: slot.bundleID, appName: slot.name, urlScheme: slot.urlScheme)) {
-                cellContent(slot: slot, cellWidth: cellWidth)
+                cellContent(slot: slot, metrics: metrics)
             }
             .buttonStyle(.plain)
         } else if let onTapSlot {
             Button {
                 onTapSlot(index)
             } label: {
-                cellContent(slot: slot, cellWidth: cellWidth)
+                cellContent(slot: slot, metrics: metrics)
             }
             .buttonStyle(.plain)
         } else {
-            cellContent(slot: slot, cellWidth: cellWidth)
+            cellContent(slot: slot, metrics: metrics)
         }
     }
 
-    private func cellContent(slot: SlotItem?, cellWidth: CGFloat) -> some View {
-        let iconSize = cellWidth * CGFloat(config.iconScale)
+    private func cellContent(slot: SlotItem?, metrics: GridMetrics) -> some View {
+        // Icon size is capped by its fixed box; the box (and thus the
+        // icon center) is the same at every scale.
+        let iconSize = min(metrics.cellWidth * CGFloat(config.iconScale),
+                           metrics.iconBoxHeight)
         return VStack(spacing: 3) {
             ZStack {
                 if let slot {
@@ -98,17 +140,19 @@ struct LauncherGridView: View {
                     Color.clear.frame(width: iconSize, height: iconSize)
                 }
             }
-            .frame(width: cellWidth, height: iconSize)
-            if config.showNames {
-                Text(slot?.name ?? " ")
-                    .font(.system(size: config.nameFontSize, weight: config.nameBold ? .semibold : .regular))
-                    .foregroundStyle(Color(hex: config.nameColorHex))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .shadow(color: mode == .transparent ? Color.white.opacity(0.35) : .clear, radius: 2)
-                    .frame(width: cellWidth)
-            }
+            .frame(width: metrics.cellWidth, height: metrics.iconBoxHeight)
+            // Name area always reserves its height; hiding names only
+            // makes the text invisible, nothing moves.
+            Text(slot?.name ?? " ")
+                .font(.system(size: config.nameFontSize, weight: config.nameBold ? .semibold : .regular))
+                .foregroundStyle(Color(hex: config.nameColorHex))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .shadow(color: mode == .transparent ? Color.white.opacity(0.35) : .clear, radius: 2)
+                .frame(width: metrics.cellWidth, height: metrics.nameHeight)
+                .opacity(config.showNames ? 1 : 0)
         }
+        .frame(width: metrics.cellWidth, height: metrics.cellHeight)
         .contentShape(Rectangle())
     }
 

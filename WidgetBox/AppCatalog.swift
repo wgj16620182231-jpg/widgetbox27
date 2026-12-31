@@ -218,7 +218,7 @@ final class AppCatalog: ObservableObject {
         }
         if let ownID = Bundle.main.bundleIdentifier, found[ownID] == nil {
             found[ownID] = CatalogEntry(name: "六豆组件盒", bundleID: ownID,
-                                        category: .user, version: "1.0.1", source: "本应用")
+                                        category: .user, version: "1.0.2", source: "本应用")
         }
         if found.count <= 2 {
             for (bundleID, name) in Self.commonApps where found[bundleID] == nil {
@@ -384,6 +384,18 @@ final class AppCatalog: ObservableObject {
         iconVersion += 1
     }
 
+    /// User-replaced icon (e.g. a transparent PNG) remembered per app;
+    /// it wins over the store icon everywhere, including future picks.
+    func hasCustomIcon(_ bundleID: String) -> Bool {
+        FileManager.default.fileExists(atPath: iconFile(bundleID, custom: true).path)
+    }
+
+    func removeCustomIcon(for bundleID: String) {
+        try? FileManager.default.removeItem(at: iconFile(bundleID, custom: true))
+        iconMemory.removeValue(forKey: bundleID)
+        iconVersion += 1
+    }
+
     func setNameOverride(_ name: String, for bundleID: String) {
         nameOverrides[bundleID] = name
         if let index = entries.firstIndex(where: { $0.bundleID == bundleID }) {
@@ -422,7 +434,8 @@ final class AppCatalog: ObservableObject {
         SlotItem(bundleID: entry.bundleID, name: entry.name,
                  iconData: ImageHelpers.resizedPNGData(icon(for: entry)),
                  urlScheme: entry.urlScheme,
-                 isCustom: entry.category == .custom)
+                 isCustom: entry.category == .custom,
+                 customIcon: hasCustomIcon(entry.bundleID))
     }
 
     // MARK: - App Store lookup (locale region, then CN, then US)

@@ -4,7 +4,11 @@ enum ImageHelpers {
     static func resizedPNGData(_ image: UIImage, maxSide: CGFloat = 240) -> Data? {
         let scale = min(1, maxSide / max(image.size.width, image.size.height))
         let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-        let renderer = UIGraphicsImageRenderer(size: size)
+        // Never flatten onto a background: transparent PNG icons must
+        // keep their alpha exactly as the user picked them.
+        let format = UIGraphicsImageRendererFormat.default()
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let resized = renderer.image { _ in
             image.draw(in: CGRect(origin: .zero, size: size))
         }

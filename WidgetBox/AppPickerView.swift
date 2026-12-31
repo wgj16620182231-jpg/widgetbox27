@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 
 struct AppPickerView: View {
     @EnvironmentObject var catalog: AppCatalog
@@ -164,6 +165,7 @@ struct CustomAppAddView: View {
     @State private var urlScheme = ""
     @State private var iconImage: UIImage?
     @State private var photoItem: PhotosPickerItem?
+    @State private var showIconFileImporter = false
     @State private var showAdvanced = false
 
     var body: some View {
@@ -189,8 +191,15 @@ struct CustomAppAddView: View {
                                 .frame(width: 56, height: 56)
                                 .overlay(Image(systemName: "photo").foregroundStyle(.secondary))
                         }
-                        PhotosPicker(selection: $photoItem, matching: .images) {
-                            Text(iconImage == nil ? "上传图标" : "更换图标")
+                        VStack(alignment: .leading, spacing: 8) {
+                            PhotosPicker(selection: $photoItem, matching: .images) {
+                                Label("换图标（相册）", systemImage: "photo")
+                            }
+                            Button {
+                                showIconFileImporter = true
+                            } label: {
+                                Label("换图标（文件）", systemImage: "folder")
+                            }
                         }
                     }
                     Text("透明底 PNG 会原样保留，适合透明图标桌面。")
@@ -233,6 +242,16 @@ struct CustomAppAddView: View {
                        let image = UIImage(data: data) {
                         iconImage = image
                     }
+                }
+            }
+            .fileImporter(isPresented: $showIconFileImporter,
+                          allowedContentTypes: [.png, .image]) { result in
+                guard case .success(let url) = result else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url),
+                   let image = UIImage(data: data) {
+                    iconImage = image
                 }
             }
         }
