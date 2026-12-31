@@ -165,7 +165,6 @@ struct CustomAppAddView: View {
     @State private var urlScheme = ""
     @State private var iconImage: UIImage?
     @State private var photoItem: PhotosPickerItem?
-    @State private var showIconFileImporter = false
     @State private var showAdvanced = false
 
     var body: some View {
@@ -196,7 +195,9 @@ struct CustomAppAddView: View {
                                 Label("换图标（相册）", systemImage: "photo")
                             }
                             Button {
-                                showIconFileImporter = true
+                                ImageFilePicker.present { image in
+                                    if let image { iconImage = image }
+                                }
                             } label: {
                                 Label("换图标（文件）", systemImage: "folder")
                             }
@@ -242,16 +243,6 @@ struct CustomAppAddView: View {
                        let image = UIImage(data: data) {
                         iconImage = image
                     }
-                }
-            }
-            .fileImporter(isPresented: $showIconFileImporter,
-                          allowedContentTypes: [.image, .png, .jpeg, .heic, .heif, .gif, .tiff, .bmp, .webP, .data]) { result in
-                guard case .success(let url) = result else { return }
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if let data = try? Data(contentsOf: url),
-                   let image = UIImage(data: data) {
-                    iconImage = image
                 }
             }
         }

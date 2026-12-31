@@ -49,29 +49,35 @@ struct WidgetSetQuery: EntityQuery {
     // widget as unconfigurable (redacted placeholder, no Edit Widget
     // in the long-press menu). Unknown ids resolve to a fallback
     // entity; the provider renders the most recent set for them.
+    // Metadata only: decoding every set's icon data here can blow
+    // the extension memory budget.
     func entities(for identifiers: [WidgetSetEntity.ID]) async throws -> [WidgetSetEntity] {
-        let sets = SharedStore.loadSets()
+        let metadata = SharedStore.loadSetMetadata()
         return identifiers.map { id in
-            if let match = sets.first(where: { $0.id == id }) {
-                return WidgetSetEntity(id: match.id, name: "\(match.name) · \(match.style.rawValue)")
+            if let match = metadata.first(where: { $0.id == id }) {
+                return WidgetSetEntity(id: match.id, name: "\(match.name) · \(match.styleRaw)")
             }
             return WidgetSetEntity(id: id, name: "最近编辑的组件")
         }
     }
 
     func suggestedEntities() async throws -> [WidgetSetEntity] {
-        let sets = SharedStore.loadSets()
+        let metadata = SharedStore.loadSetMetadata()
             .sorted(by: { $0.updatedAt > $1.updatedAt })
-        if sets.isEmpty {
+        if metadata.isEmpty {
             let sample = WidgetSetConfig.sample()
             return [WidgetSetEntity(id: sample.id, name: "\(sample.name) · \(sample.style.rawValue)")]
         }
-        return sets.map { WidgetSetEntity(id: $0.id, name: "\($0.name) · \($0.style.rawValue)") }
+        return metadata.map { WidgetSetEntity(id: $0.id, name: "\($0.name) · \($0.styleRaw)") }
     }
 
     func defaultResult() async -> WidgetSetEntity? {
-        let set = SharedStore.mostRecentSet() ?? .sample()
-        return WidgetSetEntity(id: set.id, name: "\(set.name) · \(set.style.rawValue)")
+        if let meta = SharedStore.loadSetMetadata()
+            .max(by: { $0.updatedAt < $1.updatedAt }) {
+            return WidgetSetEntity(id: meta.id, name: "\(meta.name) · \(meta.styleRaw)")
+        }
+        let sample = WidgetSetConfig.sample()
+        return WidgetSetEntity(id: sample.id, name: "\(sample.name) · \(sample.style.rawValue)")
     }
 }
 

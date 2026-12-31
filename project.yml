@@ -19,7 +19,7 @@ targets:
       properties:
         CFBundleDisplayName: "\u2800"
         CFBundleName: "\u2800"
-        CFBundleShortVersionString: "1.1.2"
+        CFBundleShortVersionString: "1.1.3"
         CFBundleVersion: "6"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
@@ -38,8 +38,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.wgj.widgetbox
-        MARKETING_VERSION: "1.1.2"
-        CURRENT_PROJECT_VERSION: "6"
+        MARKETING_VERSION: "1.1.3"
+        CURRENT_PROJECT_VERSION: "7"
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -59,7 +59,7 @@ targets:
       properties:
         CFBundleDisplayName: "\u2800"
         CFBundleName: "\u2800"
-        CFBundleShortVersionString: "1.1.2"
+        CFBundleShortVersionString: "1.1.3"
         CFBundleVersion: "6"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
@@ -71,8 +71,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.wgj.widgetbox.widget
-        MARKETING_VERSION: "1.1.2"
-        CURRENT_PROJECT_VERSION: "6"
+        MARKETING_VERSION: "1.1.3"
+        CURRENT_PROJECT_VERSION: "7"
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         CODE_SIGN_STYLE: Automatic

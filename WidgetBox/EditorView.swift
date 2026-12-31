@@ -12,12 +12,8 @@ struct EditorView: View {
     @State private var editSlotIndex: Int?
     @State private var backgroundPhoto: PhotosPickerItem?
     @State private var slotPhoto: PhotosPickerItem?
-    @State private var showSlotFileImporter = false
-    @State private var showSlotPhotoPicker = false
-    @State private var showSlotIconOptions = false
     @State private var centerPhoto: PhotosPickerItem?
     @State private var showCenterPhotoPicker = false
-    @State private var showCenterFileImporter = false
     @State private var showCenterOptions = false
     /// Orbit / dot-ring preview angle from drag-to-spin (editor only;
     /// the desktop ring turns by itself and taps advance one slot).
@@ -40,7 +36,7 @@ struct EditorView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("保存") {
-                    state.update(config)
+                    state.updateNow(config)
                     state.showToast("已保存到组件库，桌面小组件会自动更新")
                 }
                 .fontWeight(.semibold)
@@ -77,25 +73,25 @@ struct EditorView: View {
             Task {
                 if let data = try? await item?.loadTransferable(type: Data.self),
                    let image = UIImage(data: data) {
-                    config.centerImageData = ImageHelpers.resizedPNGData(image, maxSide: 900)
+                    config.centerImageData = ImageHelpers.photoJPEGData(image)
                 }
             }
         }
         .photosPicker(isPresented: $showCenterPhotoPicker,
                       selection: $centerPhoto, matching: .images)
-        .fileImporter(isPresented: $showCenterFileImporter,
-                      allowedContentTypes: [.image, .png, .jpeg, .heic, .heif, .gif, .tiff, .bmp, .webP, .data]) { result in
-            guard case .success(let url) = result else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            if let data = try? Data(contentsOf: url),
-               let image = UIImage(data: data) {
-                config.centerImageData = ImageHelpers.resizedPNGData(image, maxSide: 900)
-            }
-        }
         .confirmationDialog("中间图片", isPresented: $showCenterOptions) {
-            Button("从相册换") { showCenterPhotoPicker = true }
-            Button("从文件换") { showCenterFileImporter = true }
+            Button("从相册换") {
+                // Present after the dialog finishes dismissing, or the
+                // picker presentation is swallowed.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    showCenterPhotoPicker = true
+                }
+            }
+            Button("从文件换") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    pickCenterImageFromFiles()
+                }
+            }
             if config.centerImageData != nil {
                 Button("去掉中间图片", role: .destructive) {
                     config.centerImageData = nil
@@ -107,7 +103,7 @@ struct EditorView: View {
             Task {
                 if let data = try? await item?.loadTransferable(type: Data.self),
                    let image = UIImage(data: data) {
-                    config.backgroundImageData = ImageHelpers.resizedPNGData(image, maxSide: 900)
+                    config.backgroundImageData = ImageHelpers.photoJPEGData(image)
                     config.useSolidColor = false
                 }
             }
@@ -298,7 +294,7 @@ struct EditorView: View {
                     Text(config.style == .clock ? "表盘中间图片" : "中间图片")
                     Spacer()
                     Button("从相册换") { showCenterPhotoPicker = true }
-                    Button("从文件换") { showCenterFileImporter = true }
+                    Button("从文件换") { pickCenterImageFromFiles() }
                     if config.centerImageData != nil {
                         Button("去掉", role: .destructive) {
                             config.centerImageData = nil
@@ -481,11 +477,25 @@ struct EditorView: View {
                                     .foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer()
-                            Button {
-                                showSlotIconOptions = true
-                            } label: {
-                                Label("更换图片", systemImage: "photo")
+                        }
+                        HStack(spacing: 12) {
+                            PhotosPicker(selection: $slotPhoto, matching: .images) {
+                                Label("更换图片（相册）", systemImage: "photo")
                                     .font(.subheadline.bold())
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            Button {
+                                ImageFilePicker.present { image in
+                                    if let image {
+                                        applySlotIcon(image, index: index)
+                                        state.showToast("图标已换好并记住")
+                                    }
+                                }
+                            } label: {
+                                Label("更换图片（文件）", systemImage: "folder")
+                                    .font(.subheadline.bold())
+                                    .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.bordered)
                         }
@@ -540,31 +550,24 @@ struct EditorView: View {
                     Button("完成") { editSlotIndex = nil }
                 }
             }
-            .confirmationDialog("更换图片", isPresented: $showSlotIconOptions,
-                                titleVisibility: .visible) {
-                Button("从相册选取") { showSlotPhotoPicker = true }
-                Button("从文件选取") { showSlotFileImporter = true }
-                Button("取消", role: .cancel) {}
-            }
-            .photosPicker(isPresented: $showSlotPhotoPicker,
-                          selection: $slotPhoto, matching: .images)
             .onChange(of: slotPhoto) { _, item in
                 Task {
                     if let data = try? await item?.loadTransferable(type: Data.self),
                        let image = UIImage(data: data) {
                         applySlotIcon(image, index: index)
+                        state.showToast("图标已换好并记住")
                     }
+                    slotPhoto = nil
                 }
             }
-            .fileImporter(isPresented: $showSlotFileImporter,
-                          allowedContentTypes: [.image, .png, .jpeg, .heic, .heif, .gif, .tiff, .bmp, .webP, .data]) { result in
-                guard case .success(let url) = result else { return }
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if let data = try? Data(contentsOf: url),
-                   let image = UIImage(data: data) {
-                    applySlotIcon(image, index: index)
-                }
+        }
+    }
+
+    private func pickCenterImageFromFiles() {
+        ImageFilePicker.present { image in
+            if let image {
+                config.centerImageData = ImageHelpers.photoJPEGData(image)
+                state.showToast("中间图片已换好")
             }
         }
     }
@@ -572,7 +575,7 @@ struct EditorView: View {
     /// Replace one slot's icon and remember it for that app, so the
     /// catalog list and future picks use the same (transparent) icon.
     private func applySlotIcon(_ image: UIImage, index: Int) {
-        config.slots[index]?.iconData = ImageHelpers.resizedPNGData(image, maxSide: 512)
+        config.slots[index]?.iconData = ImageHelpers.resizedPNGData(image, maxSide: 256)
         config.slots[index]?.customIcon = true
         if let bundleID = config.slots[index]?.bundleID, !bundleID.isEmpty {
             catalog.setCustomIcon(image, for: bundleID)

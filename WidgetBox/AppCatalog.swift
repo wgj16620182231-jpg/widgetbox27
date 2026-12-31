@@ -377,7 +377,7 @@ final class AppCatalog: ObservableObject {
     }
 
     func setCustomIcon(_ image: UIImage, for bundleID: String) {
-        if let data = ImageHelpers.resizedPNGData(image, maxSide: 512) {
+        if let data = ImageHelpers.resizedPNGData(image, maxSide: 256) {
             try? data.write(to: iconFile(bundleID, custom: true), options: .atomic)
         }
         iconMemory.removeValue(forKey: bundleID)
@@ -432,7 +432,7 @@ final class AppCatalog: ObservableObject {
 
     func slot(from entry: CatalogEntry) -> SlotItem {
         SlotItem(bundleID: entry.bundleID, name: entry.name,
-                 iconData: ImageHelpers.resizedPNGData(icon(for: entry)),
+                 iconData: ImageHelpers.resizedPNGData(icon(for: entry), maxSide: 192),
                  urlScheme: entry.urlScheme,
                  isCustom: entry.category == .custom,
                  customIcon: hasCustomIcon(entry.bundleID))
@@ -619,7 +619,7 @@ final class AppCatalog: ObservableObject {
             slot.name = entry.name
         }
         if !slot.customIcon, hasRealIcon(entry) {
-            slot.iconData = ImageHelpers.resizedPNGData(icon(for: entry))
+            slot.iconData = ImageHelpers.resizedPNGData(icon(for: entry), maxSide: 192)
         }
         return slot
     }

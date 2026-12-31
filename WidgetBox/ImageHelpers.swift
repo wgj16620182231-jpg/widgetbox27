@@ -1,4 +1,5 @@
 import UIKit
+import UniformTypeIdentifiers
 
 enum ImageHelpers {
     static func resizedPNGData(_ image: UIImage, maxSide: CGFloat = 240) -> Data? {
@@ -13,6 +14,39 @@ enum ImageHelpers {
             image.draw(in: CGRect(origin: .zero, size: size))
         }
         return resized.pngData()
+    }
+
+    /// Photo (center / background) data: JPEG at a widget-appropriate
+    /// size. A 900px PNG photo can be megabytes; multiplied across
+    /// sets in one JSON file it blows the widget extension's memory
+    /// budget when decoded, leaving the redacted placeholder.
+    static func photoJPEGData(_ image: UIImage, maxSide: CGFloat = 640) -> Data? {
+        let scale = min(1, maxSide / max(image.size.width, image.size.height))
+        let size = CGSize(width: image.size.width * scale,
+                          height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let resized = renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        return resized.jpegData(compressionQuality: 0.82)
+    }
+
+    /// Re-encode already-stored image data if it is oversized.
+    /// Icons keep PNG (transparent alpha); photos become JPEG.
+    static func slimmedIconData(_ data: Data) -> Data {
+        guard data.count > 60_000, let image = UIImage(data: data),
+              let slim = resizedPNGData(image, maxSide: 192),
+              slim.count < data.count else { return data }
+        return slim
+    }
+
+    static func slimmedPhotoData(_ data: Data) -> Data {
+        guard data.count > 150_000, let image = UIImage(data: data),
+              let slim = photoJPEGData(image),
+              slim.count < data.count else { return data }
+        return slim
     }
 
     static func placeholderImage(name: String, bundleID: String) -> UIImage {
@@ -41,5 +75,71 @@ enum ImageHelpers {
                 withAttributes: attrs)
             _ = ctx
         }
+    }
+}
+
+
+/// Presents the system document picker directly through UIKit from
+/// the topmost view controller.
+///
+/// SwiftUI's fileImporter chained after a confirmationDialog inside a
+/// sheet is unreliable: the dialog dismisses, the importer presents
+/// (or half-presents), and tapping a file does nothing / the result
+/// callback is lost with the sheet. Presenting through UIKit avoids
+/// SwiftUI presentation-state conflicts entirely, from any entry.
+enum ImageFilePicker {
+    private final class Delegate: NSObject, UIDocumentPickerDelegate {
+        var completion: (UIImage?) -> Void
+        init(completion: @escaping (UIImage?) -> Void) {
+            self.completion = completion
+        }
+        func documentPicker(_ controller: UIDocumentPickerViewController,
+                            didPickDocumentsAt urls: [URL]) {
+            guard let url = urls.first else { completion(nil); return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let data = try? Data(contentsOf: url),
+               let image = UIImage(data: data) {
+                completion(image)
+            } else {
+                completion(nil)
+            }
+        }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            completion(nil)
+        }
+    }
+
+    private static var retainedDelegate: Delegate?
+
+    static func present(completion: @escaping (UIImage?) -> Void) {
+        guard let presenter = topViewController() else {
+            completion(nil)
+            return
+        }
+        let picker = UIDocumentPickerViewController(
+            forOpeningContentTypes: [.image, .png, .jpeg, .heic, .heif,
+                                     .gif, .tiff, .bmp, .webP, .data],
+            asCopy: true)
+        let delegate = Delegate { image in
+            retainedDelegate = nil
+            completion(image)
+        }
+        retainedDelegate = delegate
+        picker.delegate = delegate
+        picker.allowsMultipleSelection = false
+        presenter.present(picker, animated: true)
+    }
+
+    private static func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap { $0.windows }.first { $0.isKeyWindow }
+            ?? scenes.flatMap { $0.windows }.first
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        return top
     }
 }

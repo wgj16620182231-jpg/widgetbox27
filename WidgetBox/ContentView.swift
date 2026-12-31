@@ -241,7 +241,6 @@ struct CatalogDetailView: View {
     var entry: CatalogEntry
     @State private var nameText = ""
     @State private var iconPhoto: PhotosPickerItem?
-    @State private var showIconFileImporter = false
 
     var body: some View {
         NavigationStack {
@@ -266,7 +265,12 @@ struct CatalogDetailView: View {
                         Label("换图标（相册）", systemImage: "photo")
                     }
                     Button {
-                        showIconFileImporter = true
+                        ImageFilePicker.present { image in
+                            if let image {
+                                catalog.setCustomIcon(image, for: entry.bundleID)
+                                state.showToast("图标已换好并记住")
+                            }
+                        }
                     } label: {
                         Label("换图标（文件）", systemImage: "folder")
                     }
@@ -314,17 +318,6 @@ struct CatalogDetailView: View {
                     }
                 }
             }
-            .fileImporter(isPresented: $showIconFileImporter,
-                          allowedContentTypes: [.image, .png, .jpeg, .heic, .heif, .gif, .tiff, .bmp, .webP, .data]) { result in
-                guard case .success(let url) = result else { return }
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if let data = try? Data(contentsOf: url),
-                   let image = UIImage(data: data) {
-                    catalog.setCustomIcon(image, for: entry.bundleID)
-                    state.showToast("图标已换好并记住")
-                }
-            }
         }
     }
 }
@@ -344,6 +337,11 @@ struct DiagnosticsView: View {
                 }
                 Section("共享容器（App 与小组件传数据）") {
                     Text(SharedStore.groupStatus().detail)
+                        .font(.footnote)
+                        .textSelection(.enabled)
+                }
+                Section("套装数据（桌面显示哪套、数据在不在）") {
+                    Text(SharedStore.setsDiagnostics())
                         .font(.footnote)
                         .textSelection(.enabled)
                 }
@@ -446,6 +444,8 @@ struct DiagnosticsView: View {
         iOS \(UIDevice.current.systemVersion) / \(UIDevice.current.model)
         主包名 \(Bundle.main.bundleIdentifier ?? "?")
         \(SharedStore.groupStatus().detail)
+        \(SharedStore.setsDiagnostics())
+        桌面正在显示: \(diag.lastSetName ?? "无") / \(diag.lastSetStyle ?? "")
         识别总数 \(catalog.entries.count)（第三方 \(catalog.count(of: .user))、系统 \(catalog.count(of: .system))、我的应用 \(catalog.count(of: .custom))）
         LSApplicationWorkspace: \(PrivateLaunch.workspaceClassExists())，打开方法: \(PrivateLaunch.openSelectorExists())
         descriptor 类(小组件进程): \(String(describing: diag.descriptorClassFound))，钩子: \(String(describing: diag.descriptorHookInstalled))，XPC类: \(String(describing: diag.exportedObjectClassFound))，改写次数: \(String(describing: diag.descriptorTransformCount))，改写错误: \(diag.descriptorLastError ?? "无")，kind: \(diag.lastKindSeen ?? "无")

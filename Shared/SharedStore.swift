@@ -35,20 +35,54 @@ enum SharedStore {
         return (entitledGroups() + [declaredGroup]).filter { seen.insert($0).inserted }
     }
 
-    // Cached: entitledGroups() dlopens Security and reads entitlements;
-    // the widget timeline path must stay cheap or the system gives up
-    // and leaves the redacted placeholder on the home screen.
-    private static let cachedContainerURL: URL? = {
-        for group in groupCandidates() {
-            if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) {
-                return url
-            }
-        }
-        return nil
+    // Cache the entitled group list only (dlopen + entitlement read is
+    // the expensive part). Container choice itself is re-evaluated on
+    // every access: signing tools rewrite the App Group into several
+    // group.<hash>.N identifiers, and the app process and the widget
+    // extension do not always list them in the same order. Picking
+    // "the first candidate" in each process can land the two processes
+    // in DIFFERENT containers, so the widget reads an empty/stale sets
+    // file while the app writes another one. Instead: prefer the
+    // candidate whose sets file is newest, and write sets to every
+    // candidate container so whichever one the extension picks, the
+    // data is there.
+    private static let cachedGroups: [String] = {
+        var seen = Set<String>()
+        return (entitledGroups() + [declaredGroup]).filter { seen.insert($0).inserted }
     }()
 
-    /// First group container that exists and is writable.
-    static func containerURL() -> URL? { cachedContainerURL }
+    static func candidateContainerURLs() -> [URL] {
+        var seen = Set<String>()
+        var urls: [URL] = []
+        for group in cachedGroups {
+            if let url = FileManager.default.containerURL(
+                forSecurityApplicationGroupIdentifier: group),
+               seen.insert(url.path).inserted {
+                urls.append(url)
+            }
+        }
+        return urls
+    }
+
+    /// Existing sets files across all candidate containers, newest first.
+    static func setsFileURLs() -> [URL] {
+        candidateContainerURLs()
+            .map { $0.appendingPathComponent(setsFile) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+            .sorted {
+                let a = (try? FileManager.default.attributesOfItem(atPath: $0.path))?[.modificationDate] as? Date ?? .distantPast
+                let b = (try? FileManager.default.attributesOfItem(atPath: $1.path))?[.modificationDate] as? Date ?? .distantPast
+                return a > b
+            }
+    }
+
+    /// Container holding the newest sets file, else the first candidate.
+    static func containerURL() -> URL? {
+        if let newest = setsFileURLs().first {
+            return newest.deletingLastPathComponent()
+        }
+        return candidateContainerURLs().first
+    }
 
     static func groupStatus() -> (reachable: Bool, detail: String) {
         let entitled = entitledGroups()
@@ -77,27 +111,31 @@ enum SharedStore {
     /// decoded. The app must never seed-overwrite an existing file:
     /// a decode failure would otherwise erase every saved set.
     static func setsFileExists() -> Bool {
-        guard let url = containerURL()?.appendingPathComponent(setsFile) else { return false }
-        return FileManager.default.fileExists(atPath: url.path)
+        !setsFileURLs().isEmpty
     }
 
-    static func loadSets() -> [WidgetSetConfig] {
-        guard let url = containerURL()?.appendingPathComponent(setsFile),
-              let data = try? Data(contentsOf: url) else {
-            return []
+    /// Copy the newest sets file aside (once per distinct size) so a
+    /// bad decode / overwrite can never silently erase the only copy.
+    static func backupSetsFile() {
+        guard let newest = setsFileURLs().first,
+              let size = (try? FileManager.default.attributesOfItem(
+                atPath: newest.path))?[.size] as? Int else { return }
+        let backup = newest.deletingLastPathComponent()
+            .appendingPathComponent("widget-sets-backup-\(size).json")
+        if !FileManager.default.fileExists(atPath: backup.path) {
+            try? FileManager.default.copyItem(at: newest, to: backup)
         }
+    }
+
+    private static func decodeSets(from data: Data) -> [WidgetSetConfig] {
         // Per-set tolerant decode: one damaged set (unknown style/shape
         // raw value from another build, truncated slot, ...) must not
-        // fail the whole array. All-or-nothing decode returning [] made
-        // the entity query return nothing, invalidated the widget
-        // configuration, and left the system placeholder with no
-        // Edit Widget option (v1.1.1 regression).
+        // fail the whole array.
         if let decoded = try? JSONDecoder().decode([FailableSet].self, from: data) {
             var sets = decoded.compactMap { $0.value }
             for index in sets.indices { sets[index].normalize() }
             if !sets.isEmpty { return sets }
         }
-        // Last resort: salvage any single set object in the file.
         if let single = try? JSONDecoder().decode(WidgetSetConfig.self, from: data) {
             var set = single
             set.normalize()
@@ -106,36 +144,140 @@ enum SharedStore {
         return []
     }
 
+    static func loadSets() -> [WidgetSetConfig] {
+        // Newest file first; if it does not decode, fall back to an
+        // older candidate container's copy instead of returning [].
+        for url in setsFileURLs() {
+            if let data = try? Data(contentsOf: url) {
+                let sets = decodeSets(from: data)
+                if !sets.isEmpty { return sets }
+            }
+        }
+        return []
+    }
+
+    /// Lightweight per-set metadata parsed WITHOUT decoding the icon /
+    /// photo Data fields. The widget extension has a tight memory
+    /// budget; decoding every set's base64 icons just to list names
+    /// (entity query) or pick one set can get the extension killed,
+    /// which leaves the redacted placeholder on the home screen.
+    struct SetMetadata {
+        var id: String
+        var name: String
+        var styleRaw: String
+        var updatedAt: Date
+        var filled: Int
+    }
+
+    static func loadSetMetadata() -> [SetMetadata] {
+        for url in setsFileURLs() {
+            guard let data = try? Data(contentsOf: url),
+                  let array = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]],
+                  !array.isEmpty else { continue }
+            return array.compactMap { dict in
+                guard let id = dict["id"] as? String else { return nil }
+                let slots = dict["slots"] as? [Any] ?? []
+                return SetMetadata(
+                    id: id,
+                    name: dict["name"] as? String ?? "我的组件",
+                    styleRaw: dict["style"] as? String ?? WidgetStyleKind.grid.rawValue,
+                    // JSONEncoder's default date strategy: seconds
+                    // since the 2001 reference date.
+                    updatedAt: Date(timeIntervalSinceReferenceDate:
+                        (dict["updatedAt"] as? NSNumber)?.doubleValue ?? 0),
+                    filled: slots.filter { !($0 is NSNull) }.count)
+            }
+        }
+        return []
+    }
+
+    /// Decode exactly one set (by id, else most recently edited) by
+    /// slicing its dictionary out of the file first, so the extension
+    /// never materializes every other set's icon data.
+    static func loadSingleSet(id: String?) -> WidgetSetConfig? {
+        for url in setsFileURLs() {
+            guard let data = try? Data(contentsOf: url),
+                  let array = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]],
+                  !array.isEmpty else { continue }
+            let dict: [String: Any]?
+            if let id, let match = array.first(where: { $0["id"] as? String == id }) {
+                dict = match
+            } else {
+                dict = array.max {
+                    (($0["updatedAt"] as? NSNumber)?.doubleValue ?? 0)
+                        < (($1["updatedAt"] as? NSNumber)?.doubleValue ?? 0)
+                }
+            }
+            if let dict,
+               let slice = try? JSONSerialization.data(withJSONObject: dict),
+               var set = try? JSONDecoder().decode(WidgetSetConfig.self, from: slice) {
+                set.normalize()
+                return set
+            }
+        }
+        // Fall back to the full tolerant decode.
+        let sets = loadSets()
+        if let id, let match = sets.first(where: { $0.id == id }) { return match }
+        return sets.max(by: { $0.updatedAt < $1.updatedAt })
+    }
+
     /// The set the widget should render right now; never nil, so the
     /// provider always returns a renderable entry.
     static func renderableSet(withID id: String?) -> WidgetSetConfig {
-        set(withID: id) ?? mostRecentSet() ?? .sample()
+        loadSingleSet(id: id) ?? .sample()
     }
 
     @discardableResult
     static func saveSets(_ sets: [WidgetSetConfig]) -> Bool {
-        guard let dir = containerURL() else { return false }
-        do {
-            let data = try JSONEncoder().encode(sets)
-            try data.write(to: dir.appendingPathComponent(setsFile), options: .atomic)
-            return true
-        } catch {
+        let dirs = candidateContainerURLs()
+        guard !dirs.isEmpty, let data = try? JSONEncoder().encode(sets) else {
             return false
         }
+        // Write to EVERY candidate container: app and extension may
+        // resolve the rewritten App Groups in different orders, and
+        // this guarantees the extension finds the same data.
+        var wrote = false
+        for dir in dirs {
+            if (try? data.write(to: dir.appendingPathComponent(setsFile),
+                                options: .atomic)) != nil {
+                wrote = true
+            }
+        }
+        return wrote
     }
 
     static func set(withID id: String?) -> WidgetSetConfig? {
-        let sets = loadSets()
-        if let id, let match = sets.first(where: { $0.id == id }) { return match }
-        // No (or stale) selection: show the most recently edited set,
-        // not sets.first. Otherwise a freshly made orbit/clock set
-        // added to the home screen without long-press selection kept
-        // showing the old first (square grid) set.
-        return sets.max(by: { $0.updatedAt < $1.updatedAt })
+        loadSingleSet(id: id)
     }
 
     static func mostRecentSet() -> WidgetSetConfig? {
-        loadSets().max(by: { $0.updatedAt < $1.updatedAt })
+        loadSingleSet(id: nil)
+    }
+
+    /// Human-readable sets diagnostics for the diagnostics page:
+    /// candidate containers, file sizes, decode result, per-set
+    /// style / filled count. Lets a screenshot pinpoint data loss.
+    static func setsDiagnostics() -> String {
+        var lines: [String] = []
+        let candidates = candidateContainerURLs()
+        lines.append("候选共享容器 \(candidates.count) 个")
+        for url in setsFileURLs() {
+            let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+            let size = (attrs?[.size] as? Int) ?? 0
+            let mtime = (attrs?[.modificationDate] as? Date)?
+                .formatted(date: .numeric, time: .standard) ?? "?"
+            lines.append("数据文件 \(size / 1024) KB · \(mtime) · \(url.deletingLastPathComponent().lastPathComponent)")
+        }
+        if setsFileURLs().isEmpty {
+            lines.append("没有找到套装数据文件")
+        }
+        let metadata = loadSetMetadata()
+        let decoded = loadSets()
+        lines.append("文件里 \(metadata.count) 套，成功解码 \(decoded.count) 套")
+        for meta in metadata {
+            lines.append("· \(meta.name) / \(meta.styleRaw) / 已填 \(meta.filled) 格")
+        }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: - Diagnostics written by the widget extension / intents
