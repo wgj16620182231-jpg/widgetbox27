@@ -245,7 +245,7 @@ struct CustomAppAddView: View {
                 }
             }
             .fileImporter(isPresented: $showIconFileImporter,
-                          allowedContentTypes: [.png, .image]) { result in
+                          allowedContentTypes: [.image, .png, .jpeg, .heic, .heif, .gif, .tiff, .bmp, .webP, .data]) { result in
                 guard case .success(let url) = result else { return }
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
